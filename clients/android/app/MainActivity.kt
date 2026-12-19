@@ -14,11 +14,16 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
+import java.io.IOException
 
 class MainActivity : Activity() {
     private lateinit var surface: GLSurfaceView
     private lateinit var renderer: TerrainRenderer
-    private lateinit var island: IslandSession
+    private lateinit var storage: IslandStorage
+    private val island get() = storage.island
+    private var dirty = false
+    private var showSaveFailure = false
     private val shownCamera = FloatArray(6)
     private val nextCamera = FloatArray(6)
     private val input = TouchNavigation()
@@ -29,7 +34,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        island = IslandSession.new(20261219)
+        storage = IslandStorage.open(filesDir.toPath().resolve("island.save"), 20261219)
         island.camera(shownCamera)
         val vertex = resources.openRawResource(R.raw.terrain_vert).bufferedReader().use { it.readText() }
         val fragment = resources.openRawResource(R.raw.terrain_frag).bufferedReader().use { it.readText() }
@@ -49,6 +54,7 @@ class MainActivity : Activity() {
             }
         }
         installControls()
+        if (!storage.canSave) Toast.makeText(this, R.string.save_preserved, Toast.LENGTH_LONG).show()
     }
 
     @Suppress("DEPRECATION") // The fallback runs only on API 26–29.
@@ -98,6 +104,7 @@ class MainActivity : Activity() {
 
     private fun edit(action: IslandSession.Edit) {
         if (!island.edit(action)) return
+        dirty = true
         renderer.updateTerrain(island.terrainVertices())
         surface.requestRender()
         scheduleFrame() // Breaking a supporting block can start a fall.
@@ -144,6 +151,7 @@ class MainActivity : Activity() {
         island.camera(nextCamera)
         if (nextCamera.contentEquals(shownCamera)) return false
         nextCamera.copyInto(shownCamera)
+        dirty = true
         renderer.updateCamera(shownCamera)
         surface.requestRender()
         return true
@@ -164,6 +172,13 @@ class MainActivity : Activity() {
     override fun onPause() {
         active = false
         stopNavigation()
+        if (dirty && storage.canSave) {
+            try {
+                if (storage.save()) dirty = false
+            } catch (_: IOException) {
+                showSaveFailure = true
+            }
+        }
         surface.onPause()
         super.onPause()
     }
@@ -172,13 +187,17 @@ class MainActivity : Activity() {
         super.onResume()
         surface.onResume()
         active = true
+        if (showSaveFailure) {
+            Toast.makeText(this, R.string.save_failed, Toast.LENGTH_LONG).show()
+            showSaveFailure = false
+        }
         if (hasWindowFocus()) scheduleFrame()
     }
 
     override fun onDestroy() {
         active = false
         stopNavigation()
-        island.close()
+        storage.close()
         super.onDestroy()
     }
 }

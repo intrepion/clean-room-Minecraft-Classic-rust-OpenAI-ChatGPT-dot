@@ -54,6 +54,8 @@ internal class IslandSession private constructor(private var handle: Long) : Clo
     }
 
     companion object {
+        fun snapshotSize(): Int = Native.saveSize()
+
         fun new(seed: Int): IslandSession {
             val handle = Native.create(seed)
             check(handle != 0L) { "Could not create the island" }
