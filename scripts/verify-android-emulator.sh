@@ -29,15 +29,16 @@ export ANDROID_USER_HOME="$work/user" ANDROID_AVD_HOME="$work/avd"
 mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" "$work/sdk"
 export ANDROID_HOME="$work/sdk" ANDROID_SDK_ROOT="$work/sdk"
 cp -R -- "$sdk/licenses" "$ANDROID_SDK_ROOT/licenses"
-for tool in platform-tools emulator cmdline-tools; do
-  # The SDK manager may update an image's emulator dependency.
-  # Copy into the scratch SDK so it never follows a link into the base image.
+for tool in platform-tools cmdline-tools; do
+  # Do not allow package updates to follow a link into the base SDK.
   mkdir -p "$ANDROID_SDK_ROOT/$tool"
   cp -a -- "$sdk/$tool/." "$ANDROID_SDK_ROOT/$tool/"
 done
 sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
 avdmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager"
-timeout 240 "$sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" "$image"
+echo 'Installing the official emulator and the 16 KiB image into the disposable SDK.'
+timeout 300 "$sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --channel=0 emulator "$image"
+[[ -x "$ANDROID_SDK_ROOT/emulator/emulator" ]]
 printf 'no\n' | "$avdmanager" create avd --name ochre-16k --package "$image" --abi x86_64
 emulator=("$ANDROID_SDK_ROOT/emulator/emulator" -avd ochre-16k -port 5556 -no-window
   -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 2048)
@@ -57,7 +58,8 @@ fi
 "${emulator[@]}" >"$work/emulator.log" 2>&1 &
 emu_pid=$!
 booted=
-for (( attempt=0; attempt<85; attempt++ )); do
+deadline=$((SECONDS + 230))
+while (( SECONDS < deadline )); do
   kill -0 "$emu_pid" 2>/dev/null || { echo 'Emulator stopped before boot.' >&2; exit 1; }
   complete="$(timeout 4 "${adb[@]}" shell getprop sys.boot_completed 2>/dev/null || true)"
   if [[ ${complete//$'\r'/} == 1 ]]; then booted=yes; break; fi
