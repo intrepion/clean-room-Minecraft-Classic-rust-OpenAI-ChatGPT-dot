@@ -33,6 +33,7 @@ jobs:
       - run: rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
       - run: ./scripts/build-web.sh
       - run: node scripts/verify-replay.mjs
+      - run: node --test scripts/bench-release.test.mjs
       - name: Exercise localhost build and offline restore
         run: |
           npm --prefix web run preview -- --host 127.0.0.1 --port 4321 &
