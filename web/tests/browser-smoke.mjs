@@ -7,13 +7,16 @@ import {join} from 'node:path';
 import {once} from 'node:events';
 import {setTimeout as wait} from 'node:timers/promises';
 
+const pacing=process.argv.includes('--draw-pacing');
+const base=process.env.TEST_URL || 'http://127.0.0.1:4321/';
+if(pacing && !['http://127.0.0.1','http://localhost'].some(host=>new URL(base).origin.replace(/:[0-9]+$/,'')===host))
+  throw new Error('Draw pacing requires a loopback preview URL');
 const dir=await mkdtemp(join(tmpdir(),'ochre-browser-'));
 const browser=spawn(process.env.CHROMIUM || 'chromium',[
   '--headless=new','--no-first-run','--no-default-browser-check',
   '--disable-background-networking','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader',
   '--remote-debugging-port=0',`--user-data-dir=${dir}`,'about:blank',
 ],{stdio:'ignore'});
-const base=process.env.TEST_URL || 'http://127.0.0.1:4321/';
 let socket;
 async function retry(fn,label){
   let error;
@@ -55,7 +58,41 @@ try {
   const ready=()=>evaluate("document.querySelector('#enter')?.disabled === false");
   await send('Runtime.enable');
   await send('Page.enable');
-  await send('Page.addScriptToEvaluateOnNewDocument',{source:`
+  if(pacing) await send('Page.addScriptToEvaluateOnNewDocument',{source:`
+    const draw=WebGL2RenderingContext.prototype.drawArrays;
+    let sample=null;
+    window.startDrawPacing=(pointerId,x,y)=>{
+      const canvas=document.querySelector('canvas');
+      let remaining=150, timestamps=[], alternate=false;
+      const move=()=>{
+        alternate=!alternate;
+        canvas.dispatchEvent(new PointerEvent('pointermove',{
+          pointerType:'touch',pointerId,clientX:x+Number(alternate)*4,clientY:y,
+        }));
+      };
+      sample=gl=>{
+        if(gl.canvas!==canvas) return;
+        timestamps.push(performance.now());
+        if(--remaining===0 || document.hidden){
+          sample=null;
+          const info=gl.getExtension('WEBGL_debug_renderer_info');
+          const renderer=info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
+          window.drawPacing={timestamps,width:canvas.width,height:canvas.height,hidden:document.hidden,renderer};
+        } else move();
+      };
+      move();
+    };
+    WebGL2RenderingContext.prototype.drawArrays=function(...args){
+      const output=draw.apply(this,args);
+      sample?.(this);
+      return output;
+    };
+    document.addEventListener('pointerdown',event=>{
+      if(event.target instanceof HTMLCanvasElement && event.pointerType==='touch')
+        window.pacingFinger=[event.pointerId,event.clientX,event.clientY];
+    },true);
+  `});
+  else await send('Page.addScriptToEvaluateOnNewDocument',{source:`
     window.ochreTestSounds=0;
     const start=AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start=function(...args){
@@ -77,81 +114,104 @@ try {
   assert.equal(await evaluate("document.querySelector('canvas').getContext('webgl2').getError()"),0);
   await tap('#enter');
   assert.equal(await evaluate("document.querySelector('#game').hasAttribute('data-playing')"),true);
-  await retry(()=>evaluate(`(() => {
-    const gl=document.querySelector('canvas').getContext('webgl2');
-    const width=gl.drawingBufferWidth,height=gl.drawingBufferHeight;
-    const pixels=new Uint8Array(width*height*4);
-    gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
-    const sky=gl.getParameter(gl.COLOR_CLEAR_VALUE);
-    let visible=0;
-    for(let y=1;y<10;y++)for(let x=1;x<12;x++){
-      const offset=(Math.floor(height*y/10)*width+Math.floor(width*x/12))*4;
-      if(pixels[offset+3]===255 && [0,1,2].some(i=>Math.abs(pixels[offset+i]-Math.round(sky[i]*255))>12))visible++;
-    }
-    return visible>=4;
-  })()`),'Terrain did not render any non-sky pixels');
-  assert.equal(await evaluate("document.querySelector('[data-block=\"4\"]').click();document.querySelector('[data-block=\"4\"]').getAttribute('aria-pressed')"),'true');
-  await evaluate("document.querySelector('#save').click()");
-  assert.ok(await evaluate("localStorage.getItem('ochre-reach:world:v1').length>20"));
-  // Save encoding v1 stores voxel IDs after its 28-byte header.
-  const voxels = () => evaluate("atob(localStorage.getItem('ochre-reach:world:v1')).slice(28)");
-  const beforeEdit=await voxels();
-  // Aim high enough to miss the island. A rejected edit must stay silent.
-  await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:60,y:360}]});
-  await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:60,y:100}]});
-  await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-  await wait(100);
-  await tap('[data-edit="0"]');
-  await evaluate("document.querySelector('#save').click()");
-  assert.equal(await voxels(),beforeEdit);
-  assert.equal(await sounds(),0);
-  // Restore the initial pitch, then use the existing downward edit gesture.
-  await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:60,y:100}]});
-  await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:60,y:360}]});
-  await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-  await wait(100);
-  await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:60,y:120}]});
-  await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:60,y:350}]});
-  await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-  await wait(100);
-  await evaluate("document.querySelector('[data-edit=\"0\"]').click()");
-  const afterEdit=await retry(async()=>{
-    const edited=await voxels();
-    return edited!==beforeEdit&&edited;
-  },'Breaking a block did not change the saved voxels');
-  assert.equal([...afterEdit].filter((v,i)=>v!==beforeEdit[i]).length,1);
-  assert.equal(await sounds(),1);
-  await evaluate('window.__ochreBeforeReload = true');
-  await send('Page.reload');
-  await retry(()=>evaluate("!window.__ochreBeforeReload && document.querySelector('#enter')?.disabled === false"),'Game did not reload');
-  assert.equal(await evaluate("document.querySelector('#status').textContent"),'Local world restored.');
-  await evaluate("document.querySelector('#save').click()");
-  assert.equal(await voxels(),afterEdit);
-  await retry(()=>evaluate("document.querySelector('#game')?.hasAttribute('data-offline-ready')"),'Offline assets did not cache');
-  await send('Network.enable');
-  await send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
-  await evaluate('window.__ochreBeforeReload = true');
-  await send('Page.reload');
-  await retry(()=>evaluate("!window.__ochreBeforeReload && document.querySelector('#enter')?.disabled === false"),'Game did not boot offline');
-  assert.equal(await evaluate("document.querySelector('#status').textContent"),'Local world restored.');
-  await evaluate("document.querySelector('#save').click()");
-  assert.equal(await voxels(),afterEdit);
-  await tap('#enter');
-  await wait(100);
-  await tap('[data-edit="1"]');
-  const afterPlace=await retry(async()=>{
-    const edited=await voxels();
-    return edited!==afterEdit&&edited;
-  },'Placing a block offline did not change the saved voxels');
-  assert.equal([...afterPlace].filter((v,i)=>v!==afterEdit[i]).length,1);
-  assert.equal(await sounds(),1);
-  await tap('#sound');
-  assert.equal(await evaluate("document.querySelector('#sound').getAttribute('aria-pressed')"),'false');
-  await tap('[data-edit="0"]');
-  await retry(async()=>await voxels()===afterEdit,'Muted edit did not update the world');
-  assert.equal(await sounds(),1);
-  assert.deepEqual(failures,[]);
-  console.log('Browser smoke passed: WASM boot, WebGL 2, touch entry, visible terrain, block edit, saves, online/offline reload, and edit audio scheduling.');
+  if(pacing){
+    // Start a real touch through CDP so the game's normal pointer capture runs.
+    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:60,y:360}]});
+    await evaluate('startDrawPacing(...window.pacingFinger)');
+    const report=await retry(()=>evaluate('window.drawPacing'),'Timed out waiting for 150 WebGL draws');
+    await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    assert.equal(report.hidden,false);
+    assert.match(report.renderer,/SwiftShader/i);
+    assert.equal(report.timestamps.length,150);
+    const measured=report.timestamps.slice(29);
+    const intervals=measured.slice(1).map((t,i)=>t-measured[i]);
+    assert.ok(intervals.every(x=>Number.isFinite(x)&&x>0));
+    const sorted=intervals.toSorted((a,b)=>a-b);
+    const rank=p=>sorted[Math.ceil(sorted.length*p)-1];
+    assert.deepEqual(failures,[]);
+    console.log(JSON.stringify({
+      scope:'WebGL draw call intervals, not displayed frames or GPU time',
+      graphics:report.renderer,
+      canvas:[report.width,report.height],warmup_intervals:29,
+      intervals_ms:intervals,p50_ms:rank(.5),p95_ms:rank(.95),p99_ms:rank(.99),
+    }));
+  } else {
+    await retry(()=>evaluate(`(() => {
+      const gl=document.querySelector('canvas').getContext('webgl2');
+      const width=gl.drawingBufferWidth,height=gl.drawingBufferHeight;
+      const pixels=new Uint8Array(width*height*4);
+      gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+      const sky=gl.getParameter(gl.COLOR_CLEAR_VALUE);
+      let visible=0;
+      for(let y=1;y<10;y++)for(let x=1;x<12;x++){
+        const offset=(Math.floor(height*y/10)*width+Math.floor(width*x/12))*4;
+        if(pixels[offset+3]===255 && [0,1,2].some(i=>Math.abs(pixels[offset+i]-Math.round(sky[i]*255))>12))visible++;
+      }
+      return visible>=4;
+    })()`),'Terrain did not render any non-sky pixels');
+    assert.equal(await evaluate("document.querySelector('[data-block=\"4\"]').click();document.querySelector('[data-block=\"4\"]').getAttribute('aria-pressed')"),'true');
+    await evaluate("document.querySelector('#save').click()");
+    assert.ok(await evaluate("localStorage.getItem('ochre-reach:world:v1').length>20"));
+    // Save encoding v1 stores voxel IDs after its 28-byte header.
+    const voxels = () => evaluate("atob(localStorage.getItem('ochre-reach:world:v1')).slice(28)");
+    const beforeEdit=await voxels();
+    // Aim high enough to miss the island. A rejected edit must stay silent.
+    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:60,y:360}]});
+    await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:60,y:100}]});
+    await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await wait(100);
+    await tap('[data-edit="0"]');
+    await evaluate("document.querySelector('#save').click()");
+    assert.equal(await voxels(),beforeEdit);
+    assert.equal(await sounds(),0);
+    // Restore the initial pitch, then use the existing downward edit gesture.
+    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:60,y:100}]});
+    await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:60,y:360}]});
+    await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await wait(100);
+    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:60,y:120}]});
+    await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:60,y:350}]});
+    await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await wait(100);
+    await evaluate("document.querySelector('[data-edit=\"0\"]').click()");
+    const afterEdit=await retry(async()=>{
+      const edited=await voxels();
+      return edited!==beforeEdit&&edited;
+    },'Breaking a block did not change the saved voxels');
+    assert.equal([...afterEdit].filter((v,i)=>v!==beforeEdit[i]).length,1);
+    assert.equal(await sounds(),1);
+    await evaluate('window.__ochreBeforeReload = true');
+    await send('Page.reload');
+    await retry(()=>evaluate("!window.__ochreBeforeReload && document.querySelector('#enter')?.disabled === false"),'Game did not reload');
+    assert.equal(await evaluate("document.querySelector('#status').textContent"),'Local world restored.');
+    await evaluate("document.querySelector('#save').click()");
+    assert.equal(await voxels(),afterEdit);
+    await retry(()=>evaluate("document.querySelector('#game')?.hasAttribute('data-offline-ready')"),'Offline assets did not cache');
+    await send('Network.enable');
+    await send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
+    await evaluate('window.__ochreBeforeReload = true');
+    await send('Page.reload');
+    await retry(()=>evaluate("!window.__ochreBeforeReload && document.querySelector('#enter')?.disabled === false"),'Game did not boot offline');
+    assert.equal(await evaluate("document.querySelector('#status').textContent"),'Local world restored.');
+    await evaluate("document.querySelector('#save').click()");
+    assert.equal(await voxels(),afterEdit);
+    await tap('#enter');
+    await wait(100);
+    await tap('[data-edit="1"]');
+    const afterPlace=await retry(async()=>{
+      const edited=await voxels();
+      return edited!==afterEdit&&edited;
+    },'Placing a block offline did not change the saved voxels');
+    assert.equal([...afterPlace].filter((v,i)=>v!==afterEdit[i]).length,1);
+    assert.equal(await sounds(),1);
+    await tap('#sound');
+    assert.equal(await evaluate("document.querySelector('#sound').getAttribute('aria-pressed')"),'false');
+    await tap('[data-edit="0"]');
+    await retry(async()=>await voxels()===afterEdit,'Muted edit did not update the world');
+    assert.equal(await sounds(),1);
+    assert.deepEqual(failures,[]);
+    console.log('Browser smoke passed: WASM boot, WebGL 2, touch entry, visible terrain, block edit, saves, online/offline reload, and edit audio scheduling.');
+  }
 } finally {
   socket?.close();
   if(browser.exitCode===null){browser.kill();await once(browser,'exit');}
