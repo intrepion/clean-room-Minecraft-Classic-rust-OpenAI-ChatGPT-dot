@@ -27,3 +27,23 @@ On Windows use the `.exe` suffix and redirect to a path outside the checkout.
 Launch timing includes process startup, the full replay, and exit. It is not
 time to first frame or a cold filesystem test. The reported byte size is that
 of the replay tool, not the game distribution.
+
+## Linux headless desktop launch report
+
+With Sway, Mesa software GL and Python 3 already installed, build a locked,
+uninstrumented release and record twenty fresh processes:
+
+```sh
+cargo build --locked --release -p ochre-desktop
+./scripts/smoke-desktop-linux.sh --report 20 target/release/ochre-desktop > /tmp/ochre-desktop-launch.json
+```
+
+The compositor starts before measurement and stays up for all launches.
+One unmeasured warm-up shares the temporary Mesa cache with later launches.
+Each sample is **launch through one presentation and clean exit**, not an
+exact time-to-first-frame measurement. The report includes raw and median/p95
+wall, user CPU and system CPU times, the maximum Linux child peak RSS across
+measured launches (not compositor memory), and binary size and SHA-256.
+Record the source revision and Mesa/Sway versions alongside comparisons.
+This is a software startup baseline, not cold boot, an interactive frame-time
+benchmark, or a measure of GPU usage.

@@ -1,8 +1,18 @@
 #!/usr/bin/env bash
 # Exercise the shipped desktop renderer without touching the user's session.
 set -euo pipefail
+report_count=
+if [[ ${1:-} == --report ]]; then
+  report_count=${2:-}
+  if [[ ! $report_count =~ ^([1-9]|[12][0-9]|30)$ ]]; then
+    echo "Use --report with 1–30 measured launches." >&2
+    exit 2
+  fi
+  shift 2
+  command -v python3 >/dev/null || { echo "Report mode requires Python 3" >&2; exit 2; }
+fi
 if [[ $# != 1 || ! -x $1 || -d $1 ]]; then
-  echo "Usage: $0 path/to/release/ochre-desktop" >&2
+  echo "Usage: $0 [--report launches] path/to/release/ochre-desktop" >&2
   exit 2
 fi
 game=$(realpath -- "$1")
@@ -59,11 +69,18 @@ done
 [[ -n ${WAYLAND_DISPLAY:-} ]] || { echo "Private Wayland compositor did not become ready" >&2; exit 1; }
 
 WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 timeout -k 2s 20s "$game" --smoke >"$work/game.log" 2>&1
-if ! grep -Fx 'desktop smoke: presented one frame' "$work/game.log"; then
+if ! grep -Fqx 'desktop smoke: presented one frame' "$work/game.log"; then
   echo "Desktop exited without the first-frame confirmation" >&2
   exit 1
 fi
 if [[ -n $(find "$XDG_DATA_HOME" -mindepth 1 -print -quit) ]]; then
   echo "Smoke unexpectedly wrote to the game data directory" >&2
   exit 1
+fi
+
+if [[ -n $report_count ]]; then
+  WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 \
+    python3 -I "$(dirname -- "$0")/desktop-launch-report.py" "$game" "$report_count"
+else
+  echo "desktop smoke: presented one frame"
 fi
