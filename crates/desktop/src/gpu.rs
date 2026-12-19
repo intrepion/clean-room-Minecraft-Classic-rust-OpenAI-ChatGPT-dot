@@ -181,19 +181,19 @@ impl Gpu {
         selected: usize,
         paused: bool,
         controller_ready: bool,
-    ) -> Result<bool, g::CreateSurfaceError> {
+    ) -> Result<Option<(u32, u32)>, g::CreateSurfaceError> {
         let frame = match self.surface.get_current_texture() {
             g::CurrentSurfaceTexture::Success(f) | g::CurrentSurfaceTexture::Suboptimal(f) => f,
             g::CurrentSurfaceTexture::Outdated => {
                 self.surface.configure(&self.device, &self.config);
-                return Ok(false);
+                return Ok(None);
             }
             g::CurrentSurfaceTexture::Lost => {
                 self.surface = self.instance.create_surface(window.clone())?;
                 self.surface.configure(&self.device, &self.config);
-                return Ok(false);
+                return Ok(None);
             }
-            _ => return Ok(false),
+            _ => return Ok(None),
         };
         if self.revision != Some(game.revision()) {
             self.mesh.clear();
@@ -266,7 +266,8 @@ impl Gpu {
         }
         self.queue.submit(Some(encoder.finish()));
         window.pre_present_notify();
+        let actual = frame.texture.size();
         self.queue.present(frame);
-        Ok(true)
+        Ok(Some((actual.width, actual.height)))
     }
 }

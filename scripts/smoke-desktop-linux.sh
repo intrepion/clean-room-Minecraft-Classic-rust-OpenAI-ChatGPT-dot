@@ -2,7 +2,12 @@
 # Exercise the shipped desktop renderer without touching the user's session.
 set -euo pipefail
 report_count=
-if [[ ${1:-} == --report ]]; then
+resize=
+if [[ ${1:-} == --resize ]]; then
+  resize=1
+  shift
+  command -v jq >/dev/null || { echo "Resize mode requires jq." >&2; exit 2; }
+elif [[ ${1:-} == --report ]]; then
   report_count=${2:-}
   if [[ ! $report_count =~ ^([1-9]|[12][0-9]|30)$ ]]; then
     echo "Use --report with 1–30 measured launches." >&2
@@ -12,7 +17,7 @@ if [[ ${1:-} == --report ]]; then
   command -v python3 >/dev/null || { echo "Report mode requires Python 3" >&2; exit 2; }
 fi
 if [[ $# != 1 || ! -x $1 || -d $1 ]]; then
-  echo "Usage: $0 [--report launches] path/to/release/ochre-desktop" >&2
+  echo "Usage: $0 [--report launches | --resize] path/to/release/ochre-desktop" >&2
   exit 2
 fi
 game=$(realpath -- "$1")
@@ -22,9 +27,14 @@ done
 
 work=$(mktemp -d)
 compositor=
+game_pid=
 cleanup() {
   local status=$?
   trap - EXIT
+  if [[ -n $game_pid ]]; then
+    kill "$game_pid" 2>/dev/null || :
+    wait "$game_pid" 2>/dev/null || :
+  fi
   if [[ -n $compositor ]]; then
     kill "$compositor" 2>/dev/null || :
     wait "$compositor" 2>/dev/null || :
@@ -49,6 +59,9 @@ export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/config"
 export XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache"
 mkdir -m 700 -- "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
 printf '%s\n' 'xwayland disable' 'output HEADLESS-1 mode 1280x720' >"$work/sway.conf"
+if [[ -n $resize ]]; then
+  printf '%s\n' 'default_border none' 'default_floating_border none' 'for_window [title="^Ochre Reach [|]"] floating enable' >>"$work/sway.conf"
+fi
 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman   sway -c "$work/sway.conf" >"$work/compositor.log" 2>&1 &
 compositor=$!
 
@@ -68,10 +81,38 @@ for ((i=0; i<100; i++)); do
 done
 [[ -n ${WAYLAND_DISPLAY:-} ]] || { echo "Private Wayland compositor did not become ready" >&2; exit 1; }
 
-WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 timeout -k 2s 20s "$game" --smoke >"$work/game.log" 2>&1
-if ! grep -Fqx 'desktop smoke: presented one frame' "$work/game.log"; then
-  echo "Desktop exited without the first-frame confirmation" >&2
-  exit 1
+if [[ -n $resize ]]; then
+  WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 "$game" --smoke-resize >"$work/game.log" 2>&1 &
+  game_pid=$!
+  await_log() {
+    for ((i=0; i<150; i++)); do
+      grep -Fxq -- "$1" "$work/game.log" && return 0
+      kill -0 "$game_pid" 2>/dev/null || break
+      sleep 0.05
+    done
+    grep -Fxq -- "$1" "$work/game.log" && return 0
+    echo "Did not observe: $1" >&2
+    return 1
+  }
+  await_log "desktop resize smoke: ready"
+  socket=${sockets[0]}
+  # Only one exact process in our private compositor may be resized.
+  node=$(swaymsg -s "$socket" -t get_tree | jq -er --argjson pid "$game_pid" '
+    [.. | objects | select(.pid == $pid and (.name // "" | startswith("Ochre Reach | "))) | .id]
+    | if length == 1 then .[0] else error("expected a single test-owned window") end')
+  swaymsg -s "$socket" "[con_id=$node] resize set 640 400" | jq -e 'all(.[]; .success)' >/dev/null
+  await_log "desktop resize smoke: presented 640x400"
+  swaymsg -s "$socket" "[con_id=$node] resize set 1024 640" | jq -e 'all(.[]; .success)' >/dev/null
+  await_log "desktop resize smoke: presented 1024x640"
+  wait "$game_pid"
+  game_pid=
+  printf '%s\n' 'desktop resize smoke: presented 640x400 and 1024x640'
+else
+  WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 timeout -k 2s 20s "$game" --smoke >"$work/game.log" 2>&1
+  if ! grep -Fqx 'desktop smoke: presented one frame' "$work/game.log"; then
+    echo "Desktop exited without the first-frame confirmation" >&2
+    exit 1
+  fi
 fi
 if [[ -n $(find "$XDG_DATA_HOME" -mindepth 1 -print -quit) ]]; then
   echo "Smoke unexpectedly wrote to the game data directory" >&2
@@ -81,6 +122,6 @@ fi
 if [[ -n $report_count ]]; then
   WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 \
     python3 -I "$(dirname -- "$0")/desktop-launch-report.py" "$game" "$report_count"
-else
+elif [[ -z $resize ]]; then
   echo "desktop smoke: presented one frame"
 fi
