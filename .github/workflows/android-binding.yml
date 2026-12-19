@@ -7,6 +7,7 @@ on:
       - 'crates/mobile/**'
       - 'Cargo.*'
       - 'scripts/verify-kotlin-binding.sh'
+      - 'scripts/*android-apk.*'
       - '.github/workflows/android-binding.yml'
   workflow_dispatch:
 permissions:
@@ -26,3 +27,18 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           kotlinc -version
           ./scripts/verify-kotlin-binding.sh
+  android-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1 # v7.0.1
+      - name: Build and inspect an ARM64 and x86-64 test APK
+        run: |
+          export JAVA_HOME="${JAVA_HOME_25_X64:?JDK 25 is required}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add aarch64-linux-android x86_64-linux-android
+          python3 scripts/test-android-apk.py
+          ./scripts/build-android-apk.sh "$RUNNER_TEMP/OchreReach-test.apk"
