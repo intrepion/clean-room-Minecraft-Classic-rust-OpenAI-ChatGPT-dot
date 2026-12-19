@@ -67,3 +67,19 @@ checks full snapshots, including that 120 ticks of settling don't alter any
 other bytes. A successful Place on the stale, unbroken world cannot produce
 the expected replacement. These fixtures prepare the simulator lifecycle test;
 generating them does not send a touch or background an app.
+
+On macOS with Xcode and an iOS simulator runtime, verify the real buttons
+and application lifecycle against those fixtures:
+
+```sh
+./scripts/build-ios-simulator.sh /tmp/OchreReach.app
+python3 scripts/verify-ios-edit-save.py /tmp/OchreReach.app
+```
+
+The test creates a new iPhone simulator and doesn't use any existing device.
+It verifies the save after tapping Break and pressing Home, terminates the
+game, then relaunches and taps Place. It compares both full saved snapshots.
+The Xcode test project builds a placeholder only to generate the XCTest
+runner; the script tests the supplied game bundle, not the placeholder.
+Temporary saves and test results are discarded. This is separate from the
+first-frame check and does not measure performance.
