@@ -22,6 +22,14 @@ cargo run --locked --release -p ochre-desktop
 
 On desktop, click to capture the mouse, press **Esc** to release it, and press **F5** to save. Quitting normally also saves. The desktop client uses winit and raw wgpu. Gameplay and save bytes are shared with the browser; the native and browser renderers are independent. The screen’s palette and crosshair are rendered in wgpu, not a desktop widget toolkit.
 
+### Optional desktop controller
+
+```sh
+cargo run --locked --release -p ochre-desktop --features gamepad
+```
+
+Left stick walks, right stick looks, the bottom face button jumps, left/right triggers break/place, and the bumpers cycle materials. Center the sticks and release the buttons after connecting or returning to the game before trying fresh input. Keyboard and mouse still work. Movement is directional, not variable speed. On Linux, compiling this option requires `pkg-config` and the libudev development files, and the session must already have access to the controller. The default build does not include the controller backend.
+
 ## Optional local save server
 
 The game clients still save locally. To try the separate Axum/ConnectRPC server with a SQLite database:
