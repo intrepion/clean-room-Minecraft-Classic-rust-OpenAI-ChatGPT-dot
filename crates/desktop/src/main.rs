@@ -346,6 +346,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
 
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static TEST_FOLDER_ID: AtomicUsize = AtomicUsize::new(0);
+
     struct TestFolder(PathBuf);
     impl TestFolder {
         fn new() -> io::Result<Self> {
@@ -353,8 +357,10 @@ mod tests {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_err(io::Error::other)?
                 .as_nanos();
+            // Parallel tests can observe the same clock value.
+            let id = TEST_FOLDER_ID.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "ochre-reach-save-test-{}-{stamp}",
+                "ochre-reach-save-test-{}-{stamp}-{id}",
                 std::process::id()
             ));
             fs::create_dir(&path)?;
