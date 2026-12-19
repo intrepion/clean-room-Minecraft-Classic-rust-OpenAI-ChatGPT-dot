@@ -1,0 +1,54 @@
+---
+import '../styles/game.css';
+const wasm = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/game.wasm`;
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#102b2a" />
+  <meta name="description" content="An offline island workshop. Explore a wind-cut coast and build whatever the tide brings to mind." />
+  <title>Ochre Reach · Island Workshop</title>
+</head>
+<body>
+  <main id="game" data-wasm={wasm}>
+    <canvas id="world" aria-label="Ochre Reach first-person island view"></canvas>
+    <header>
+      <div class="brand"><span class="mark" aria-hidden="true">◒</span><div>Ochre Reach<small>ISLAND WORKSHOP</small></div></div>
+      <button id="save" type="button" disabled>Save world</button>
+    </header>
+    <div class="crosshair" aria-hidden="true">+</div>
+    <section id="intro">
+      <p class="eyebrow">A PLACE TO MAKE THINGS</p>
+      <h1>Ochre Reach</h1>
+      <p>Follow the wind across an island of ochre cliffs and teal shallows. Take it apart. Make it yours.</p>
+      <button id="enter" type="button" disabled>Enter the island</button>
+      <p class="controls">WASD to move · Mouse to look · Space to jump<br />Left click to break · Right click to place</p>
+    </section>
+    <section class="touch" aria-label="Touch controls">
+      <div class="arrows"><button data-key="KeyW" aria-label="Forward">↑</button><br/><button data-key="KeyA" aria-label="Left">←</button><button data-key="KeyS" aria-label="Backward">↓</button><button data-key="KeyD" aria-label="Right">→</button></div>
+      <div class="actions"><button data-key="Space">Jump</button><button data-edit="0">Break</button><button data-edit="1">Place</button></div>
+    </section>
+    <footer>
+      <div id="palette" aria-label="Block palette">
+        <button data-block="1" aria-pressed="true" title="Ochre (1)" style="--block:#ad6439">1<span>Ochre</span></button>
+        <button data-block="2" aria-pressed="false" title="Clay (2)" style="--block:#904632">2<span>Clay</span></button>
+        <button data-block="3" aria-pressed="false" title="Chalk (3)" style="--block:#d8c19a">3<span>Chalk</span></button>
+        <button data-block="4" aria-pressed="false" title="Timber (4)" style="--block:#623a26">4<span>Timber</span></button>
+        <button data-block="5" aria-pressed="false" title="Sea glass (5)" style="--block:#39837d">5<span>Glass</span></button>
+      </div>
+      <output id="status" aria-live="polite">Preparing the island…</output>
+    </footer>
+  </main>
+  <script>
+    import { boot } from '../play.js';
+    import { cacheOffline } from '../offline-client.js';
+    const game = document.querySelector<HTMLElement>('#game')!;
+    boot(game).then(() => cacheOffline(game).catch(() => {})).catch(error => {
+      document.querySelector('#status')!.textContent = error.message;
+      console.error(error);
+    });
+  </script>
+</body>
+</html>

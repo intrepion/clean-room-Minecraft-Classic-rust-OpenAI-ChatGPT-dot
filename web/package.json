@@ -1,0 +1,1 @@
+{"name":"ochre-reach-web","private":true,"type":"module","scripts":{"dev":"astro dev","build":"astro build","preview":"astro preview","test:smoke":"node tests/browser-smoke.mjs"},"dependencies":{"astro":"7.5.2"}}

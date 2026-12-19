@@ -1,0 +1,56 @@
+name: Verify island sandbox
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - run: cargo +1.100.1 fmt --all -- --check
+      - run: cargo +1.100.1 clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo +1.100.1 test --locked --workspace
+      - run: cargo +1.100.1 build --locked --release -p ochre-desktop
+      - run: cargo +1.100.1 run --locked --release -p island-core --example replay
+  web:
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+      PAGES_BASE: /clean-room-Minecraft-Classic-rust-OpenAI-ChatGPT-dot/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.1'
+      - run: rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
+      - run: ./scripts/build-web.sh
+      - run: node scripts/verify-replay.mjs
+      - name: Exercise localhost build and offline restore
+        run: |
+          npm --prefix web run preview -- --host 127.0.0.1 --port 4321 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          export TEST_URL="http://127.0.0.1:4321${PAGES_BASE}"
+          export CHROMIUM="$(command -v google-chrome || command -v chromium)"
+          for attempt in {1..40}; do curl -fsS "$TEST_URL" >/dev/null && break; sleep 0.25; done
+          npm --prefix web run test:smoke
+      - run: npm --prefix web audit --audit-level=high
+  coverage-and-audit:
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install 1.100.1 --profile minimal --component llvm-tools-preview
+      - run: cargo install --locked cargo-audit --version 0.23.0
+      - run: cargo audit
+      - run: cargo install --locked cargo-llvm-cov --version 0.9.4
+      - run: cargo llvm-cov --locked -p island-core --lib --fail-under-lines 90

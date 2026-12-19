@@ -1,0 +1,173 @@
+const vertex = `#version 300 es
+layout(location=0) in vec3 p;
+layout(location=1) in vec3 c;
+uniform vec3 eye, forward, right, up;
+uniform vec2 scale;
+out vec3 color, pos;
+out float distanceToEye;
+void main(){
+ vec3 rel=p-eye; float z=dot(rel,forward);
+ gl_Position=vec4(dot(rel,right)*scale.x,dot(rel,up)*scale.y,z*1.0005-0.10,z);
+ color=c; pos=p; distanceToEye=length(rel);
+}`;
+const fragment = `#version 300 es
+precision highp float;
+in vec3 color,pos;
+in float distanceToEye;
+out vec4 pixel;
+void main(){
+ vec3 texel=floor((pos+0.0003)*11.0);
+ float grain=fract(sin(dot(texel,vec3(12.9898,33.512,78.233)))*43758.5453);
+ float vein=step(0.66,fract(pos.y*0.83+floor(pos.x*8.0)*0.016));
+ vec3 stone=color*(0.91+grain*0.16+vein*0.065);
+ pixel=vec4(mix(stone,vec3(0.58,0.73,0.71),smoothstep(12.0,53.0,distanceToEye)),1.0);
+}`;
+
+const cross = ([a,b,c],[x,y,z]) => [b*z-c*y,c*x-a*z,a*y-b*x];
+const unit = v => v.map(x=>x/(Math.hypot(...v)||1));
+const saveKey = 'ochre-reach:world:v1';
+const fixedStep = 1000 / 60;
+
+export async function boot(root) {
+  const q = selector => root.querySelector(selector);
+  const canvas = q('canvas');
+  const gl = canvas.getContext('webgl2', {alpha:false,antialias:false,powerPreference:'low-power'});
+  if (!gl) throw new Error('This browser could not start WebGL 2.');
+  const response = await fetch(root.dataset.wasm);
+  if (!response.ok) throw new Error('The island runtime could not be downloaded.');
+  const {instance:{exports:api}} = await WebAssembly.instantiate(await response.arrayBuffer());
+  api.game_reset(20261219);
+
+  const msg = text => { q('#status').textContent=text; };
+  const memory = () => api.memory.buffer;
+  try {
+    const stored = localStorage.getItem(saveKey);
+    if (stored) {
+      const bytes = Uint8Array.from(atob(stored),c=>c.charCodeAt(0));
+      const ptr = api.load_ptr();
+      if (bytes.length > api.load_cap()) throw new Error('too large');
+      new Uint8Array(memory(),ptr,bytes.length).set(bytes);
+      if (!api.load_save(bytes.length)) throw new Error('incompatible');
+      msg('Local world restored.');
+    } else msg('Ready · worlds save on this device.');
+  } catch { msg('Could not restore the local save. Starting a fresh island.'); }
+  let saveTimer=0;
+  function save() {
+    clearTimeout(saveTimer);
+    saveTimer=0;
+    try {
+      const ptr=api.save_ptr(), size=api.save_len(), view=new Uint8Array(memory(),ptr,size);
+      let encoded='';
+      for(let i=0;i<size;i+=8192) encoded+=String.fromCharCode(...view.subarray(i,i+8192));
+      localStorage.setItem(saveKey,btoa(encoded));
+      msg('World saved on this device.');
+    } catch { msg('Save unavailable. Your browser may have blocked local storage.'); }
+  }
+  const program=gl.createProgram();
+  for(const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
+    const shader=gl.createShader(type);
+    gl.shaderSource(shader,source); gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program,shader); gl.deleteShader(shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  const uniforms=['eye','forward','right','up','scale'].map(n=>gl.getUniformLocation(program,n));
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  for(const i of [0,1]) {gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,3,gl.FLOAT,false,24,i*12);}
+  gl.clearColor(0.58,0.73,0.71,1);
+  gl.enable(gl.DEPTH_TEST);
+  const coarse=matchMedia('(pointer: coarse)').matches;
+  const keys=new Set();
+  let active=false, block=1, previous=0, lag=0, count=0, seen=-1, scheduled=0, dirty=true, dx=0,dy=0, jump=false;
+  function setPlaying(value){
+    active=value;
+    root.toggleAttribute('data-playing',value);
+    q('#intro').hidden=value;
+    if (!value) {keys.clear();previous=0;lag=0;dx=dy=0;jump=false;}
+    queue();
+  }
+  function select(value){
+    block=value;
+    for(const b of root.querySelectorAll('[data-block]')) b.setAttribute('aria-pressed',String(+b.dataset.block===value));
+  }
+  function edit(action){
+    if (active && api.game_edit(action,block)){ dirty=true; queue(); clearTimeout(saveTimer); saveTimer=setTimeout(save,450); }
+  }
+  function queue(){if(!scheduled && !document.hidden)scheduled=requestAnimationFrame(frame);}
+  const lastCamera=new Float32Array(6).fill(NaN);
+  function frame(now) {
+    scheduled=0;
+    if (active) {
+      lag=Math.min(lag+(previous? now-previous:0),fixedStep*5);
+      for(;lag>=fixedStep;lag-=fixedStep){
+        const x=+keys.has('KeyD')-+keys.has('KeyA'),z=+keys.has('KeyW')-+keys.has('KeyS');
+        if(dx||dy){api.game_look(dx,dy);dx=dy=0;}
+        api.game_tick(x,z,+jump);
+        jump=false;
+      }
+      previous=now;
+    }
+    const ratio=Math.min(devicePixelRatio,1.5);
+    const width=Math.max(1,Math.round(canvas.clientWidth*ratio)),height=Math.max(1,Math.round(canvas.clientHeight*ratio));
+    if (canvas.width!==width||canvas.height!==height) {canvas.width=width;canvas.height=height;gl.viewport(0,0,width,height);dirty=true;}
+    const revision=api.mesh_revision();
+    if(revision!==seen){
+      const ptr=api.mesh_ptr(),size=api.mesh_len();
+      gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(memory(),ptr,size),gl.STATIC_DRAW);
+      count=size/6;seen=revision;dirty=true;
+    }
+    const camera=new Float32Array(memory(),api.camera_ptr(),6);
+    if(dirty||camera.some((value,i)=>value!==lastCamera[i])){
+      lastCamera.set(camera);
+      const eye=camera.subarray(0,3),forward=unit(camera.subarray(3,6));
+      const right=unit(cross([0,1,0],forward)),up=cross(forward,right);
+      gl.uniform3fv(uniforms[0],eye); gl.uniform3fv(uniforms[1],forward); gl.uniform3fv(uniforms[2],right); gl.uniform3fv(uniforms[3],up);
+      gl.uniform2f(uniforms[4],1.43*height/width,1.43);
+      gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT); gl.drawArrays(gl.TRIANGLES,0,count);
+      dirty=false;
+    }
+    if(active)queue();
+  }
+  document.addEventListener('pointerlockchange',()=>{ if(!coarse)setPlaying(document.pointerLockElement===canvas); });
+  document.addEventListener('pointerlockerror',()=>msg('Mouse lock unavailable. Check your browser permissions.'));
+  q('#enter').addEventListener('click',()=>{ if(coarse)setPlaying(true);else { try {canvas.requestPointerLock()?.catch(()=>msg('Mouse lock unavailable.'));} catch {msg('Mouse lock unavailable.');} } });
+  q('#save').addEventListener('click',save);
+  for(const b of root.querySelectorAll('[data-block]'))b.addEventListener('click',()=>select(+b.dataset.block));
+  window.addEventListener('keydown',e=>{
+    if(!active)return;
+    if (/^Digit[1-5]$/.test(e.code)){select(+e.code.at(-1));return;}
+    if(['KeyW','KeyA','KeyS','KeyD','Space'].includes(e.code)){
+      e.preventDefault(); if(e.code==='Space'&&!e.repeat)jump=true;else keys.add(e.code);
+    }
+    if(e.code==='Escape'&&coarse)setPlaying(false);
+  });
+  window.addEventListener('keyup',e=>keys.delete(e.code));
+  window.addEventListener('blur',()=>{keys.clear(); dx=dy=0;jump=false;});
+  document.addEventListener('visibilitychange',()=>{previous=0;lag=0;if(document.hidden&&saveTimer)save();queue();});
+  canvas.addEventListener('contextmenu',e=>e.preventDefault());
+  let touch=null,touchX=0,touchY=0;
+  canvas.addEventListener('pointerdown',e=>{
+    if(!active)return;
+    if(e.pointerType==='touch'){touch=e.pointerId;touchX=e.clientX;touchY=e.clientY;canvas.setPointerCapture(touch);}
+    else if(e.button===0||e.button===2)edit(e.button===0?0:1);
+  });
+  canvas.addEventListener('pointermove',e=>{
+    if(!active || (coarse && e.pointerId!==touch))return;
+    if(e.pointerType==='touch'){dx+=Math.round(e.clientX-touchX);dy+=Math.round(e.clientY-touchY);touchX=e.clientX;touchY=e.clientY;}
+    else {dx+=Math.round(e.movementX);dy+=Math.round(e.movementY);}
+  });
+  for(const evt of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(evt,e=>{if(e.pointerId===touch)touch=null;});
+  for(const button of root.querySelectorAll('[data-key]')){
+    button.addEventListener('pointerdown',e=>{
+      button.setPointerCapture(e.pointerId);
+      if(button.dataset.key==='Space')jump=true;else keys.add(button.dataset.key);
+    });
+    for(const evt of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(evt,()=>keys.delete(button.dataset.key));
+  }
+  for(const b of root.querySelectorAll('[data-edit]'))b.addEventListener('click',()=>edit(+b.dataset.edit));
+  window.addEventListener('resize',()=>{dirty=true;queue();});
+  q('#enter').disabled=false;q('#save').disabled=false;
+  queue();
+}

@@ -1,0 +1,161 @@
+//! Minimal single-threaded ABI. Returned pointers last until the corresponding buffer changes.
+use island_core::{Block, Edit, Game, SAVE_BYTES};
+use std::cell::RefCell;
+
+struct Host {
+    game: Game,
+    mesh: Vec<f32>,
+    save: Vec<u8>,
+    incoming: Vec<u8>,
+    camera: [f32; 6],
+    revision: u32,
+    dirty: bool,
+}
+
+thread_local! {
+    static HOST: RefCell<Host> = RefCell::new(Host {
+        game: Game::new(87),
+        mesh: Vec::new(),
+        save: Vec::new(),
+        incoming: vec![0; SAVE_BYTES],
+        camera: [0.; 6],
+        revision: 1,
+        dirty: true,
+    });
+}
+
+fn with<T>(f: impl FnOnce(&mut Host) -> T) -> T {
+    HOST.with(|h| f(&mut h.borrow_mut()))
+}
+
+impl Host {
+    fn changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        self.dirty = true;
+    }
+
+    fn ensure_mesh(&mut self) {
+        if self.dirty {
+            self.game.mesh(&mut self.mesh);
+            self.dirty = false;
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn game_reset(seed: u32) {
+    with(|h| {
+        h.game = Game::new(seed);
+        h.changed();
+    });
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn game_tick(move_x: i32, move_z: i32, jump: i32) {
+    with(|h| h.game.tick(move_x, move_z, jump != 0));
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn game_look(dx: i32, dy: i32) {
+    with(|h| h.game.look(dx, dy));
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn game_edit(action: i32, block: i32) -> i32 {
+    let e = match (action, block) {
+        (0, _) => Edit::Break,
+        (1, 1) => Edit::Place(Block::Ochre),
+        (1, 2) => Edit::Place(Block::Clay),
+        (1, 3) => Edit::Place(Block::Chalk),
+        (1, 4) => Edit::Place(Block::Timber),
+        (1, 5) => Edit::Place(Block::Teal),
+        _ => return 0,
+    };
+    with(|h| {
+        if h.game.edit(e) {
+            h.changed();
+            1
+        } else {
+            0
+        }
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn mesh_ptr() -> *const f32 {
+    with(|h| {
+        h.ensure_mesh();
+        h.mesh.as_ptr()
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn mesh_len() -> usize {
+    with(|h| {
+        h.ensure_mesh();
+        h.mesh.len()
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn mesh_revision() -> u32 {
+    with(|h| h.revision)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn camera_ptr() -> *const f32 {
+    with(|h| {
+        h.camera = h.game.camera();
+        h.camera.as_ptr()
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn save_ptr() -> *const u8 {
+    with(|h| {
+        h.save = h.game.save();
+        h.save.as_ptr()
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn save_len() -> usize {
+    with(|h| h.save.len())
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn load_ptr() -> *mut u8 {
+    with(|h| h.incoming.as_mut_ptr())
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn load_cap() -> usize {
+    SAVE_BYTES
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn load_save(len: usize) -> i32 {
+    with(|h| {
+        let Some(game) = h.incoming.get(..len).and_then(Game::load) else {
+            return 0;
+        };
+        h.game = game;
+        h.changed();
+        1
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_and_mesh_lifecycle() {
+        game_reset(87);
+        let before = mesh_revision();
+        assert!(!mesh_ptr().is_null());
+        assert!(mesh_len() > 0);
+        assert!(!camera_ptr().is_null());
+        game_tick(0, 0, 0);
+        assert_eq!(before, mesh_revision());
+        game_look(0, 500);
+        assert_eq!(game_edit(1, 7), 0);
+        assert_eq!(game_edit(0, 0), 1);
+        assert_ne!(before, mesh_revision());
+        assert!(!save_ptr().is_null());
+        let len = save_len();
+        assert_eq!(len, load_cap());
+        assert!(!load_ptr().is_null());
+        with(|h| h.incoming.copy_from_slice(&h.save));
+        assert_eq!(load_save(len - 1), 0);
+        assert_eq!(load_save(len), 1);
+    }
+}
