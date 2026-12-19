@@ -45,28 +45,32 @@ try {
   }
   const ready=()=>evaluate("document.querySelector('#enter')?.disabled === false");
   await send('Runtime.enable');
+  await send('Page.enable');
   await send('Page.addScriptToEvaluateOnNewDocument',{source:`
-    const draw = WebGL2RenderingContext.prototype.drawArrays;
-    WebGL2RenderingContext.prototype.drawArrays = function(...args) {
-      draw.apply(this,args);
-      if(window.__ochreTerrainDrawn)return;
-      const pixel=new Uint8Array(4), clear=this.getParameter(this.COLOR_CLEAR_VALUE);
-      let visible=0;
-      for(let y=1;y<10;y++)for(let x=1;x<12;x++){
-        this.readPixels(Math.floor(this.drawingBufferWidth*x/12),Math.floor(this.drawingBufferHeight*y/10),1,1,this.RGBA,this.UNSIGNED_BYTE,pixel);
-        if(pixel.some((value,i)=>i<3&&Math.abs(value-Math.round(clear[i]*255))>12))visible++;
-      }
-      window.__ochreSample = {visible,count:args[2],pixel:[...pixel],error:this.getError(),size:[this.drawingBufferWidth,this.drawingBufferHeight],uniforms:['eye','forward','right','up','scale'].map(n=>[n,[...this.getUniform(this.getParameter(this.CURRENT_PROGRAM),this.getUniformLocation(this.getParameter(this.CURRENT_PROGRAM),n))]])};
-      if(visible>=4)window.__ochreTerrainDrawn=true;
+    const originalGetContext=HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext=function(type,options){
+      return originalGetContext.call(this,type,type==='webgl2'?{...options,preserveDrawingBuffer:true}:options);
     };
   `});
   await send('Emulation.setTouchEmulationEnabled',{enabled:true});
   await send('Page.navigate',{url:base});
   try {await retry(ready,'Game did not boot');} catch(e){throw new Error((await evaluate("document.querySelector('#status')?.textContent"))||e.message,{cause:e});}
-  await retry(()=>evaluate('window.__ochreTerrainDrawn'),'Terrain did not render any non-sky pixels').catch(async e=>{console.error(await evaluate('window.__ochreSample'),failures);throw e;});
   assert.equal(await evaluate('document.title'), 'Ochre Reach · Island Workshop');
   assert.equal(await evaluate("document.querySelector('canvas').getContext('webgl2').getError()"),0);
   assert.equal(await evaluate("document.querySelector('#enter').click();document.querySelector('#game').hasAttribute('data-playing')"),true);
+  await retry(()=>evaluate(`(() => {
+    const gl=document.querySelector('canvas').getContext('webgl2');
+    const width=gl.drawingBufferWidth,height=gl.drawingBufferHeight;
+    const pixels=new Uint8Array(width*height*4);
+    gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    const sky=gl.getParameter(gl.COLOR_CLEAR_VALUE);
+    let visible=0;
+    for(let y=1;y<10;y++)for(let x=1;x<12;x++){
+      const offset=(Math.floor(height*y/10)*width+Math.floor(width*x/12))*4;
+      if(pixels[offset+3]===255 && [0,1,2].some(i=>Math.abs(pixels[offset+i]-Math.round(sky[i]*255))>12))visible++;
+    }
+    return visible>=4;
+  })()`),'Terrain did not render any non-sky pixels');
   assert.equal(await evaluate("document.querySelector('[data-block=\"4\"]').click();document.querySelector('[data-block=\"4\"]').getAttribute('aria-pressed')"),'true');
   await evaluate("document.querySelector('#save').click()");
   assert.ok(await evaluate("localStorage.getItem('ochre-reach:world:v1').length>20"));

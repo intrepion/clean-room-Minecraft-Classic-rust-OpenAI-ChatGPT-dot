@@ -18,7 +18,7 @@ Open the reported localhost URL. Click **Enter island**, use **WASD** to move, t
 cargo run --locked --release -p ochre-desktop
 ```
 
-The desktop client uses winit and raw wgpu. Gameplay and save bytes are shared with the browser; the native and browser renderers are independent. The screen’s palette and crosshair are rendered in wgpu, not a desktop widget toolkit.
+On desktop, click to capture the mouse, press **Esc** to release it, and press **F5** to save. Quitting normally also saves. The desktop client uses winit and raw wgpu. Gameplay and save bytes are shared with the browser; the native and browser renderers are independent. The screen’s palette and crosshair are rendered in wgpu, not a desktop widget toolkit.
 
 ## Verify
 
