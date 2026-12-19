@@ -22,6 +22,16 @@ cargo run --locked --release -p ochre-desktop
 
 On desktop, click to capture the mouse, press **Esc** to release it, and press **F5** to save. Quitting normally also saves. The desktop client uses winit and raw wgpu. Gameplay and save bytes are shared with the browser; the native and browser renderers are independent. The screen’s palette and crosshair are rendered in wgpu, not a desktop widget toolkit.
 
+## Optional local save server
+
+The game clients still save locally. To try the separate Axum/ConnectRPC server with a SQLite database:
+
+```sh
+cargo run --locked --release -p ochre-server -- ./ochre-saves.sqlite 8080
+```
+
+The server binds only to `127.0.0.1`. It accepts binary ConnectRPC calls using [the save schema](crates/server/proto/saves.proto). It has no accounts, TLS, or cloud sync; don't forward its port. Run `cargo test --locked -p ochre-server` to exercise the SQLite store and an actual localhost round trip.
+
 ## Verify
 
 ```sh
