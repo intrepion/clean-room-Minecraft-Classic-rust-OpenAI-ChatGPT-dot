@@ -1,3 +1,35 @@
 # Ochre Reach
 
-Original voxel sandbox. The first playable slice is developed on a feature branch.
+A clean-room voxel sandbox about building on an ochre island. Wander the terraces, excavate cliffs, or turn the shore into a workshop. There are no recipes, enemies, accounts, or required servers in this slice. The code, procedural scenery, materials, and branding were made for this project, without copying code or assets from Minecraft or Windkiln.
+
+## Play locally
+
+Use Rust 1.100.1, the `wasm32-unknown-unknown` target, and Node 26.15.1 (Astro 7.5.2). The browser needs WebGL 2. For native rendering use a supported Metal, Vulkan, Direct3D 12, or OpenGL ES adapter where available.
+
+```sh
+rustup target add wasm32-unknown-unknown
+./scripts/build-web.sh
+npm --prefix web run preview -- --host 127.0.0.1
+```
+
+Open the reported localhost URL. Click **Enter island**, use **WASD** to move, the mouse to look, **Space** to jump, left/right click to remove/place, and **1–5** to select a material. Touch devices get on-screen controls. Use **Save** before leaving. Local saves belong to the browser profile and origin, not an account; clearing site data removes them. Once offline assets are ready, the same URL can reload without a network connection.
+
+```sh
+cargo run --locked --release -p ochre-desktop
+```
+
+The desktop client uses winit and raw wgpu. Gameplay and save bytes are shared with the browser; the native and browser renderers are independent. The screen’s palette and crosshair are rendered in wgpu, not a desktop widget toolkit.
+
+## Verify
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+node scripts/verify-replay.mjs
+npm --prefix web run test:smoke
+```
+
+Run the browser smoke against the built local preview. Set `CHROMIUM` if the executable is not named `chromium`, or `TEST_URL` for a different localhost port or base. Run the replay check after the WASM build. See [architecture](docs/architecture.md), [benchmarks](docs/benchmarks.md), and [glossary](docs/glossary.md).
+
+GitHub Actions builds the browser client and Windows/macOS/Linux desktop clients. Pages deployment is ready to enable for main once Pages is configured and the project’s visibility is chosen. No runtime backend is required for the web client.

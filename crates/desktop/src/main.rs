@@ -1,0 +1,365 @@
+mod gpu;
+
+use gpu::Gpu;
+use island_core::{Block, Edit, Game};
+use std::{
+    collections::HashSet,
+    fs,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use winit::{
+    application::ApplicationHandler,
+    event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    keyboard::{KeyCode, PhysicalKey},
+    window::{CursorGrabMode, Window, WindowId},
+};
+
+const STEP: Duration = Duration::from_nanos(16_666_667);
+const BLOCKS: [Block; 5] = [
+    Block::Ochre,
+    Block::Clay,
+    Block::Chalk,
+    Block::Timber,
+    Block::Teal,
+];
+const MAX_SAVE: u64 = 8 * 1024 * 1024;
+
+fn save_path() -> Option<PathBuf> {
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+    }?;
+    base.is_absolute()
+        .then(|| base.join("Ochre Reach/island.save"))
+}
+fn load_game(path: &Path) -> Option<Game> {
+    let mut data = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(MAX_SAVE + 1)
+        .read_to_end(&mut data)
+        .ok()?;
+    if data.len() as u64 > MAX_SAVE {
+        return None;
+    }
+    Game::load(&data)
+}
+fn atomic_write(path: &Path, data: &[u8]) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing save folder"))?;
+    fs::create_dir_all(parent)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos();
+    let tmp = parent.join(format!(".island-{}-{stamp}.tmp", std::process::id()));
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)?;
+    let prepared = f.write_all(data).and_then(|()| f.sync_all());
+    drop(f);
+    let result = prepared.and_then(|()| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+
+struct App {
+    game: Game,
+    window: Option<Arc<Window>>,
+    gpu: Option<Gpu>,
+    path: Option<PathBuf>,
+    keys: HashSet<KeyCode>,
+    selected: usize,
+    captured: bool,
+    focused: bool,
+    occluded: bool,
+    dirty: bool,
+    next: Instant,
+    jump: bool,
+    smoke: bool,
+    frames: u32,
+    smoke_deadline: Instant,
+    error: Option<String>,
+}
+impl App {
+    fn release(&mut self) {
+        self.captured = false;
+        self.keys.clear();
+        self.jump = false;
+        if let Some(w) = &self.window {
+            let _ = w.set_cursor_grab(CursorGrabMode::None);
+            w.set_cursor_visible(true);
+        }
+    }
+    fn capture(&mut self) {
+        if let Some(w) = &self.window
+            && w.set_cursor_grab(CursorGrabMode::Locked)
+                .or_else(|_| w.set_cursor_grab(CursorGrabMode::Confined))
+                .is_ok()
+        {
+            self.captured = true;
+            w.set_cursor_visible(false);
+        }
+    }
+    fn persist(&self) {
+        if let Some(p) = &self.path
+            && let Err(e) = atomic_write(p, &self.game.save())
+        {
+            eprintln!("Could not save island: {e}");
+        }
+    }
+    fn stop(&mut self, e: &ActiveEventLoop, message: impl Into<String>) {
+        self.error = Some(message.into());
+        e.exit();
+    }
+}
+impl ApplicationHandler for App {
+    fn resumed(&mut self, e: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attr = Window::default_attributes()
+            .with_title("Ochre Reach | WASD · Space · 1–5 · Click to look · F5 Save")
+            .with_inner_size(winit::dpi::LogicalSize::new(1000.0, 680.0));
+        let w = match e.create_window(attr) {
+            Ok(w) => Arc::new(w),
+            Err(err) => return self.stop(e, err.to_string()),
+        };
+        match pollster::block_on(Gpu::new(w.clone(), e.owned_display_handle())) {
+            Ok(g) => {
+                self.window = Some(w);
+                self.gpu = Some(g);
+                self.dirty = true;
+            }
+            Err(err) => self.stop(e, err.to_string()),
+        }
+    }
+    fn window_event(&mut self, e: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(w) = self.window.as_ref().filter(|w| w.id() == id).cloned() else {
+            return;
+        };
+        match event {
+            WindowEvent::CloseRequested => {
+                if !self.smoke {
+                    self.persist();
+                }
+                e.exit();
+            }
+            WindowEvent::Focused(active) => {
+                self.focused = active;
+                if !active {
+                    self.release();
+                }
+                self.next = Instant::now();
+            }
+            WindowEvent::Occluded(active) => {
+                self.occluded = active;
+                if active {
+                    self.release();
+                } else {
+                    self.dirty = true;
+                }
+                self.next = Instant::now();
+            }
+            WindowEvent::Resized(p) => {
+                if let Some(g) = &mut self.gpu {
+                    g.resize(p.width, p.height);
+                }
+                self.dirty = true;
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                let PhysicalKey::Code(key) = event.physical_key else {
+                    return;
+                };
+                if event.state == ElementState::Released {
+                    self.keys.remove(&key);
+                    return;
+                }
+                self.keys.insert(key);
+                if event.repeat {
+                    return;
+                }
+                match key {
+                    KeyCode::Escape => self.release(),
+                    KeyCode::F5 => self.persist(),
+                    KeyCode::Space => self.jump = true,
+                    KeyCode::Digit1
+                    | KeyCode::Digit2
+                    | KeyCode::Digit3
+                    | KeyCode::Digit4
+                    | KeyCode::Digit5 => {
+                        self.selected = match key {
+                            KeyCode::Digit1 => 0,
+                            KeyCode::Digit2 => 1,
+                            KeyCode::Digit3 => 2,
+                            KeyCode::Digit4 => 3,
+                            _ => 4,
+                        };
+                        self.dirty = true;
+                    }
+                    _ => {}
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button,
+                ..
+            } => {
+                if !self.captured {
+                    self.capture();
+                    return;
+                }
+                let action = match button {
+                    MouseButton::Left => Edit::Break,
+                    MouseButton::Right => Edit::Place(BLOCKS[self.selected]),
+                    _ => return,
+                };
+                self.dirty |= self.game.edit(action);
+            }
+            WindowEvent::RedrawRequested => {
+                let size = w.inner_size();
+                if self.occluded || size.width == 0 || size.height == 0 {
+                    return;
+                }
+                if let Some(g) = &mut self.gpu {
+                    match g.draw(&w, &self.game, self.selected) {
+                        Ok(true) => {
+                            self.frames += 1;
+                            if self.smoke {
+                                println!("desktop smoke: presented one frame");
+                                e.exit();
+                            }
+                        }
+                        Ok(false) => self.dirty = true,
+                        Err(err) => self.stop(e, err.to_string()),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, ev: DeviceEvent) {
+        if self.captured
+            && self.focused
+            && let DeviceEvent::MouseMotion { delta: (x, y) } = ev
+        {
+            self.game.look(x.round() as i32, y.round() as i32);
+            self.dirty |= x != 0.0 || y != 0.0;
+        }
+    }
+    fn about_to_wait(&mut self, e: &ActiveEventLoop) {
+        let now = Instant::now();
+        if self.smoke && now >= self.smoke_deadline {
+            self.stop(e, "No graphics frame presented before smoke timeout");
+            return;
+        }
+        if (self.focused && !self.occluded) || self.smoke {
+            if now.saturating_duration_since(self.next) > STEP * 5 {
+                self.next = now;
+            }
+            let pressed = |a, b| i32::from(self.keys.contains(&a) || self.keys.contains(&b));
+            while now >= self.next {
+                let before = self.game.camera();
+                self.game.tick(
+                    pressed(KeyCode::KeyD, KeyCode::ArrowRight)
+                        - pressed(KeyCode::KeyA, KeyCode::ArrowLeft),
+                    pressed(KeyCode::KeyW, KeyCode::ArrowUp)
+                        - pressed(KeyCode::KeyS, KeyCode::ArrowDown),
+                    std::mem::take(&mut self.jump),
+                );
+                self.dirty |= before != self.game.camera();
+                self.next += STEP;
+            }
+            e.set_control_flow(ControlFlow::WaitUntil(self.next));
+        } else {
+            e.set_control_flow(ControlFlow::Wait);
+        }
+        if self.dirty
+            && !self.occluded
+            && let Some(w) = &self.window
+        {
+            self.dirty = false;
+            w.request_redraw();
+        }
+    }
+}
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let smoke = std::env::args().any(|arg| arg == "--smoke");
+    let mut path = if smoke { None } else { save_path() };
+    let game = path.as_deref().and_then(load_game).unwrap_or_else(|| {
+        if let Some(p) = &path
+            && !matches!(fs::metadata(p), Err(e) if e.kind() == io::ErrorKind::NotFound)
+        {
+            eprintln!("Existing save could not be read. Saving is disabled to preserve it.");
+            path = None;
+        }
+        Game::new(20261219)
+    });
+    let now = Instant::now();
+    let mut app = App {
+        game,
+        path,
+        window: None,
+        gpu: None,
+        keys: HashSet::new(),
+        selected: 0,
+        captured: false,
+        focused: false,
+        occluded: false,
+        dirty: true,
+        next: now,
+        jump: false,
+        smoke,
+        frames: 0,
+        smoke_deadline: now + Duration::from_secs(10),
+        error: None,
+    };
+    EventLoop::new()?.run_app(&mut app)?;
+    if let Some(e) = app.error {
+        return Err(e.into());
+    }
+    if smoke && app.frames == 0 {
+        return Err("Desktop smoke exited without drawing".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replacement_round_trips() -> io::Result<()> {
+        let folder = std::env::temp_dir().join(format!(
+            "ochre-reach-save-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(io::Error::other)?
+                .as_nanos()
+        ));
+        let path = folder.join("island.save");
+        atomic_write(&path, &Game::new(23).save())?;
+        let bytes = Game::new(24).save();
+        atomic_write(&path, &bytes)?;
+        assert_eq!(load_game(&path).expect("saved world").save(), bytes);
+        assert_eq!(fs::read_dir(&folder)?.count(), 1);
+        fs::remove_file(&path)?;
+        fs::remove_dir(&folder)?;
+        Ok(())
+    }
+}

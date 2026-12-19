@@ -1,0 +1,17 @@
+# ADR 0001: Build an offline island first
+
+**Status:** accepted for the first playable slice.
+
+One Cargo workspace and lockfile hold the engine and platform adapters. Keep the engine independent of GPU, networking, operating system, third-party crates and clock. The shell supplies integer movement, look and edit commands; the engine steps at 60 Hz. Q10 positions and integer collision and targeting give replayable behavior across native and WebAssembly. The mesh and camera use floating point only at the render boundary.
+
+A dense bounded 48×24×48 voxel array offers simple indexing and predictable memory. Faces are culled against neighboring blocks and uploaded only when edited or restored. Full mesh rebuild on edit is deliberately simple; measure large edits before introducing chunk scheduling, greedy meshing, or an allocator. Floating-point pixels are **not** the parity contract.
+
+The browser uses Astro as a build dependency, then serves static files and a small WebAssembly adapter. WebGL 2 is a thin display path that works without a WebGPU requirement. A service worker caches only same-origin static game files; worlds stay in local storage, not in the asset cache. Desktop uses winit and wgpu, no game engine or native widget framework. Both cooperate with their own event loops. Save format OCR1 is bounded and validated; a save is an engine snapshot, not a promise of arbitrary future compatibility.
+
+**Next:** verify Apple hardware controls/presentation; add controller support and native Swift/Metal and Kotlin adapters with thin platform-owned input/storage/rendering boundaries. Do not duplicate game rules in Swift or Kotlin. Implement the optional Axum/ConnectRPC/SQLite server when there is a real feature to test, starting with a save endpoint and conflict tests. Keep credentials and network services out of the offline core. Live multiplayer, leaderboards and voice are out of the first slice.
+
+## Coverage and security
+
+Core tests include replay/save round trips, movement/collision/edits, invalid saves, and mesh determinism. The core can be tested independently; no driver exclusions are applied to it. The initial automated line floor applies to the core only. Platform glue is checked by a browser smoke test and cross-platform native builds; native user interaction, stable compiler branch data, mutation and visual gates, and per-adapter coverage baselines remain follow-up work. Do not interpret the core percentage as whole-project coverage.
+
+RustSec and npm audits run in CI. The npm gate blocks high and critical findings. The locked Astro tree currently reports moderate transitive CSS selector advisories via its SVG optimizer. No untrusted SVG, selectors, or server-side rendering participate in this build. Track an upstream fix; do not use a forced downgrade to clear an audit number.

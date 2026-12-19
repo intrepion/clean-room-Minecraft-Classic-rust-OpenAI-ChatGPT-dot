@@ -1,0 +1,13 @@
+# Benchmarks
+
+Use the fixed seed 87, 600-tick fixture and uninstrumented release builds:
+
+```sh
+cargo run --locked --release -p island-core --example replay
+cargo run --locked --release -p island-core --example replay -- --bytes | sha256sum
+node scripts/verify-replay.mjs
+```
+
+Result fields separate generation, simulation, mesh creation, triangle count and save bytes. Run one warm-up and at least ten fresh processes per comparable host; keep idle conditions, toolchain, power mode and display settings constant. Report median and p95 per distinct workload, not FPS inferred from CPU callbacks. One Omarchy ARM64 smoke sample measured about 0.032 ms generation, 0.042 ms for 600 no-render ticks and 0.514 ms mesh creation. These are not frame or startup results. The fixture produced 16,360 triangles and a 55,324-byte save. The current uncompressed optimized WASM module is 28,126 bytes; code size excludes HTML, JS and other site files. Engine runtime dependencies: zero. Confirm binary sizes and dependency counts with the exact platform build and feature set.
+
+Remaining benchmark work: record real cold-start times, process CPU, peak RSS, GPU busy time, p50/p95/p99 frame time and input-to-presentation separately on target machines. Baseline each GPU backend and window/display profile before setting noisy timing thresholds. Do not compare the software WebGL CI smoke against hardware. The first automatic checks are functional replay parity, a 40 KiB uncompressed WASM size ceiling, and core line coverage; hardware performance regressions are not yet enforced.
