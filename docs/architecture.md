@@ -98,3 +98,8 @@ real hardware. It is an opt-in report, not a required CI or release gate.
 For an intentional visual change, inspect the scene and then use
 `--print-visual-reference` to obtain candidate measurements for review.
 Do not regenerate the reference just because a check fails.
+
+### Adapter baseline
+
+See [native Rust adapter coverage](adapter-coverage.md) for scoped line
+counts, exclusions, and repeatable local commands.
