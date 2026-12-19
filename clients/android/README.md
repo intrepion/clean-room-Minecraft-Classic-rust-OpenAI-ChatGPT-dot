@@ -4,7 +4,9 @@ The Kotlin session owns one Rust game via JNI and the same C ABI used by iOS.
 Keep each session on one thread and close it when done. The bridge adds no
 third-party libraries. Movement, collision, edits and snapshots still belong
 to the Rust engine. A snapshot is copied across JNI only when saving or loading,
-not during simulation ticks.
+not during simulation ticks. A renderer can reuse its six-float camera
+array and refresh its direct, owned XYZ/RGB terrain buffer only when the world
+changes. No Rust mesh pointer survives the JNI call.
 
 From the repository root, on Linux with Rust, a C compiler, JDK 25 and Kotlin:
 
