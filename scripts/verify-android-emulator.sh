@@ -41,11 +41,12 @@ timeout 300 "$sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --channel=0 emulator "$
 [[ -x "$ANDROID_SDK_ROOT/emulator/emulator" ]]
 printf 'no\n' | "$avdmanager" create avd --name ochre-16k --package "$image" --abi x86_64
 emulator=("$ANDROID_SDK_ROOT/emulator/emulator" -avd ochre-16k -port 5556 -no-window
-  -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -memory 2048)
+  -no-snapshot -no-metrics -no-audio -no-boot-anim -gpu swiftshader -memory 2048)
 boot_budget=230
 if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
   echo "KVM is not accessible; using bounded software emulation."
-  emulator+=(-accel off)
+  # The current emulator requires an explicit opt-in for experimental TCG.
+  emulator=(env ANDROID_I_WANT_MY_TCG=yes "${emulator[@]}" -accel off)
   boot_budget=480
 fi
 adb=("$sdk/platform-tools/adb" -s "$serial")
