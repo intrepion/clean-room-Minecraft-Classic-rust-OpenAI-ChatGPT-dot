@@ -29,8 +29,57 @@ struct Replay {
             _ = try IslandSession(snapshot: bytes.dropLast())
             throw CheckFailure.unexpectedResult
         } catch IslandSession.Failure.invalidSnapshot {}
+        try testNavigation()
         try testStorage()
         FileHandle.standardOutput.write(bytes)
+    }
+
+    static func testNavigation() throws {
+        var clock = IslandClock()
+        guard clock.ticks(at: 10) == 0,
+              clock.ticks(at: 10 + 1.0 / 120) == 0,
+              clock.ticks(at: 10 + 1.0 / 60) == 1,
+              clock.ticks(at: 10 + 3.0 / 60) == 2,
+              clock.ticks(at: 100) == 5,
+              clock.ticks(at: 100) == 0,
+              clock.ticks(at: .infinity) == 0,
+              clock.ticks(at: 99) == 0,
+              clock.ticks(at: 99 + 1.0 / 60) == 1 else {
+            throw CheckFailure.unexpectedResult
+        }
+        clock.reset()
+        guard clock.ticks(at: 500) == 0,
+              clock.ticks(at: 500 + 1.0 / 60) == 1 else {
+            throw CheckFailure.unexpectedResult
+        }
+
+        var input = TouchNavigation()
+        let game = try IslandSession(seed: 87)
+        let start = game.camera()
+        input.walk(x: 5, y: -5)
+        guard !input.isWalking else { throw CheckFailure.unexpectedResult }
+        input.walk(x: 20, y: -20)
+        guard input.lateral == 1, input.forward == 1 else { throw CheckFailure.unexpectedResult }
+        input.walk(x: -20, y: 20)
+        guard input.lateral == -1, input.forward == -1 else { throw CheckFailure.unexpectedResult }
+        input.walk(x: 0, y: -20)
+        input.tick(game)
+        guard game.camera().position.z > start.position.z else {
+            throw CheckFailure.unexpectedResult
+        }
+        input.stopWalking()
+        let stopped = game.camera().position
+        input.tick(game)
+        guard !input.isWalking, game.camera().position.z == stopped.z else {
+            throw CheckFailure.unexpectedResult
+        }
+        guard input.look(game, x: 20, y: 0),
+              !input.look(game, x: 20, y: 0),
+              game.camera().direction != start.direction else {
+            throw CheckFailure.unexpectedResult
+        }
+        input.stopLooking()
+        guard input.look(game, x: 20, y: 0) else { throw CheckFailure.unexpectedResult }
     }
 
     static func testStorage() throws {
