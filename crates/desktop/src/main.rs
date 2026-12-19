@@ -297,9 +297,7 @@ impl ApplicationHandler for App {
         }
     }
 }
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let smoke = std::env::args().any(|arg| arg == "--smoke");
-    let mut path = if smoke { None } else { save_path() };
+fn startup_game(mut path: Option<PathBuf>) -> (Game, Option<PathBuf>) {
     let game = path.as_deref().and_then(load_game).unwrap_or_else(|| {
         if let Some(p) = &path
             && !matches!(fs::metadata(p), Err(e) if e.kind() == io::ErrorKind::NotFound)
@@ -309,6 +307,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Game::new(20261219)
     });
+    (game, path)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let smoke = std::env::args().any(|arg| arg == "--smoke");
+    let (game, path) = startup_game(if smoke { None } else { save_path() });
     let now = Instant::now();
     let mut app = App {
         game,
@@ -342,24 +346,98 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn replacement_round_trips() -> io::Result<()> {
-        let folder = std::env::temp_dir().join(format!(
-            "ochre-reach-save-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
+    struct TestFolder(PathBuf);
+    impl TestFolder {
+        fn new() -> io::Result<Self> {
+            let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_err(io::Error::other)?
-                .as_nanos()
-        ));
-        let path = folder.join("island.save");
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "ochre-reach-save-test-{}-{stamp}",
+                std::process::id()
+            ));
+            fs::create_dir(&path)?;
+            Ok(Self(path))
+        }
+    }
+    impl Drop for TestFolder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn replacement_round_trips() -> io::Result<()> {
+        let folder = TestFolder::new()?;
+        let path = folder.0.join("island.save");
         atomic_write(&path, &Game::new(23).save())?;
         let bytes = Game::new(24).save();
         atomic_write(&path, &bytes)?;
-        assert_eq!(load_game(&path).expect("saved world").save(), bytes);
-        assert_eq!(fs::read_dir(&folder)?.count(), 1);
-        fs::remove_file(&path)?;
-        fs::remove_dir(&folder)?;
+        let (loaded, writable_path) = startup_game(Some(path.clone()));
+        assert_eq!(loaded.save(), bytes);
+        assert_eq!(writable_path, Some(path));
+        assert_eq!(fs::read_dir(&folder.0)?.count(), 1);
         Ok(())
+    }
+
+    #[test]
+    fn missing_save_starts_fresh_and_allows_first_save() -> io::Result<()> {
+        let folder = TestFolder::new()?;
+        let path = folder.0.join("missing").join("island.save");
+        let (fresh, writable_path) = startup_game(Some(path.clone()));
+        assert_eq!(fresh.save(), Game::new(20261219).save());
+        assert_eq!(writable_path.as_deref(), Some(path.as_path()));
+        assert!(!path.exists());
+        atomic_write(&path, &fresh.save())?;
+        assert_eq!(fs::read(&path)?, fresh.save());
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_save_starts_fresh_without_enabling_overwrite() -> io::Result<()> {
+        let folder = TestFolder::new()?;
+        let path = folder.0.join("island.save");
+        let bytes = b"present but not an island save";
+        fs::write(&path, bytes)?;
+        let (fresh, writable_path) = startup_game(Some(path.clone()));
+        assert_eq!(fresh.save(), Game::new(20261219).save());
+        assert!(writable_path.is_none());
+        assert_eq!(fs::read(&path)?, bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_save_is_rejected_even_with_a_valid_prefix() -> io::Result<()> {
+        let folder = TestFolder::new()?;
+        let path = folder.0.join("island.save");
+        let mut oversized = fs::File::create(&path)?;
+        oversized.write_all(&Game::new(23).save())?;
+        oversized.set_len(MAX_SAVE + 1)?;
+        drop(oversized);
+        let (_, writable_path) = startup_game(Some(path.clone()));
+        assert!(writable_path.is_none());
+        assert_eq!(fs::metadata(&path)?.len(), MAX_SAVE + 1);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_replacement_preserves_target_and_leaves_no_temporary_file() -> io::Result<()> {
+        let folder = TestFolder::new()?;
+        let path = folder.0.join("island.save");
+        fs::create_dir(&path)?;
+        let existing = path.join("existing");
+        fs::write(&existing, b"keep me")?;
+        assert!(atomic_write(&path, b"not written").is_err());
+        assert_eq!(fs::read(&existing)?, b"keep me");
+        assert_eq!(fs::read_dir(&folder.0)?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn no_save_path_uses_default_world_with_saving_disabled() {
+        let (fresh, writable_path) = startup_game(None);
+        assert_eq!(fresh.save(), Game::new(20261219).save());
+        assert!(writable_path.is_none());
     }
 }
