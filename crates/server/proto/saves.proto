@@ -1,0 +1,20 @@
+syntax = "proto3";
+package ochre.save.v1;
+
+// Local single-user save slots. This is not a cloud or multiplayer API.
+service SavesService {
+  rpc Put(PutRequest) returns (PutResponse);
+  rpc Get(GetRequest) returns (GetResponse);
+}
+
+message PutRequest {
+  string slot = 1;
+  bytes snapshot = 2;
+}
+message PutResponse {}
+message GetRequest {
+  string slot = 1;
+}
+message GetResponse {
+  bytes snapshot = 1;
+}

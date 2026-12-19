@@ -48,3 +48,14 @@ On a Linux host with a C compiler, `./scripts/verify-mobile-abi.sh` builds a
 small C consumer and compares its 600-tick snapshot byte-for-byte with the native
 Rust replay. Rust target checks do not establish that an iOS or Android app
 links, renders, or runs on a device; those are separate milestones.
+
+### Optional local save RPC
+
+Only the optional server links Axum, the official ConnectRPC Rust runtime, and bundled SQLite. No game client links or needs the server. Binary Protobuf is sufficient for the local Put/Get contract; JSON, compression and TLS are not enabled. The process binds IPv4 loopback only. Requests are capped at 64 KiB and at most one database operation runs at once; its blocking SQLite work stays off the async executor. A missing slot is Not Found, malformed writes are Invalid Argument, and storage errors are not exposed to callers. This is a local integration surface, not authorization for shared or remote saves.
+
+Builds use the checked-in descriptor to avoid requiring a Protobuf compiler on each CI runner. After editing the schema, regenerate the descriptor from the repository root with:
+
+```sh
+protoc -I crates/server/proto --include_source_info \
+  --descriptor_set_out=crates/server/proto/saves.pb crates/server/proto/saves.proto
+```
