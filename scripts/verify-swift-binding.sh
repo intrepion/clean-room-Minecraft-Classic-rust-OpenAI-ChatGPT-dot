@@ -15,13 +15,14 @@ work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 cargo build --locked --release -p ochre-mobile --lib
 cargo build --locked --release -p island-core --example replay
-extra=()
+# macOS ships Bash 3.2, which treats an empty array as unset under nounset.
+compile=(swiftc -swift-version 6 -warnings-as-errors -O -module-cache-path "$work/modules"
+  -I crates/mobile/include clients/ios/Sources/*.swift clients/ios/Tests/Replay.swift
+  "$target/release/libochre_mobile.a")
 if [[ $(uname -s) == Linux ]]; then
-  extra=(-ldl -lpthread -lm)
+  compile+=(-ldl -lpthread -lm)
 fi
-swiftc -swift-version 6 -warnings-as-errors -O -module-cache-path "$work/modules" \
-  -I crates/mobile/include clients/ios/Sources/*.swift clients/ios/Tests/Replay.swift \
-  "$target/release/libochre_mobile.a" "${extra[@]}" -o "$work/replay-swift"
+"${compile[@]}" -o "$work/replay-swift"
 "$work/replay-swift" >"$work/swift.save"
 "$target/release/examples/replay" --bytes >"$work/rust.save"
 cmp "$work/swift.save" "$work/rust.save"

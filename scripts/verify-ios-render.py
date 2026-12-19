@@ -24,9 +24,10 @@ def verify(app):
             # The sampler ignores the status area. Do not wait on the simulator
             # status-bar service before testing our app.
             print("Installing Ochre Reach", flush=True)
-            sim("install", phone, str(app), timeout=60)
+            # Hosted simulators sometimes take longer than a minute to install.
+            sim("install", phone, str(app), timeout=105)
             print("Launching Ochre Reach", flush=True)
-            sim("launch", phone, "com.intrepion.ochrereach", timeout=60)
+            sim("launch", phone, "com.intrepion.ochrereach", timeout=90)
             png = str(root / "frame.png")
             for _ in range(8):
                 time.sleep(2)

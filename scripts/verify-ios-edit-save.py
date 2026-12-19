@@ -74,20 +74,26 @@ def verify(app):
         fixtures.mkdir()
         run("bash", str(ROOT / "scripts/verify-swift-binding.sh"), "--edit-save-fixture",
             str(fixtures), timeout=180)
+        before = (fixtures / "before.save").read_bytes()
+        if len(before) != 55_324 or before[:4] != b"OCR1":
+            raise RuntimeError("The host did not produce a valid fixture")
+        for phase in ("broken", "replaced"):
+            if (fixtures / f"{phase}.save").stat().st_size != len(before):
+                raise RuntimeError(f"Wrong fixture size: {phase}")
         test_run, exact = build_test_runner(root, app, binary)
         name = f"Ochre Reach lifecycle {uuid.uuid4()}"
         phone = sim("create", name, device, runtime, capture=True).stdout.strip()
         try:
             sim("boot", phone)
             sim("bootstatus", phone, "-b", timeout=165)
-            sim("install", phone, str(exact), timeout=60)
+            sim("install", phone, str(exact), timeout=105)
             container = sim("get_app_container", phone, BUNDLE, "data", capture=True).stdout.strip()
             if not container or f"/Devices/{phone}/data/Containers/Data/Application/" not in container:
                 raise RuntimeError("Unexpected data path; refusing to write any fixture")
             save = pathlib.Path(container) / SAVE_PATH
             save.parent.mkdir(parents=True, exist_ok=True)
             with save.open("xb") as output:
-                output.write((fixtures / "before.save").read_bytes())
+                output.write(before)
 
             run_phase(phone, test_run, root, "testBreakAndBackground")
             poll_save(save, fixtures / "broken.save", "Break then Home")
