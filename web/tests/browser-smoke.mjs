@@ -6,11 +6,15 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
 import {setTimeout as wait} from 'node:timers/promises';
+import {captureScene,differences} from './visual-reference.mjs';
 
 const pacing=process.argv.includes('--draw-pacing');
+const visual=process.argv.includes('--visual-reference');
+const printReference=process.argv.includes('--print-visual-reference');
+if(Number(pacing)+Number(visual)+Number(printReference)>1) throw new Error('Select one specialized browser check');
 const base=process.env.TEST_URL || 'http://127.0.0.1:4321/';
-if(pacing && !['http://127.0.0.1','http://localhost'].some(host=>new URL(base).origin.replace(/:[0-9]+$/,'')===host))
-  throw new Error('Draw pacing requires a loopback preview URL');
+if((pacing||visual||printReference) && !['http://127.0.0.1','http://localhost'].some(host=>new URL(base).origin.replace(/:[0-9]+$/,'')===host))
+  throw new Error('Specialized browser checks require a loopback preview URL');
 const dir=await mkdtemp(join(tmpdir(),'ochre-browser-'));
 const browser=spawn(process.env.CHROMIUM || 'chromium',[
   '--headless=new','--no-first-run','--no-default-browser-check',
@@ -112,6 +116,18 @@ try {
   assert.equal(await evaluate('document.title'), 'Ochre Reach · Island Workshop');
   assert.equal(await evaluate("document.querySelector('#save').getBoundingClientRect().right <= innerWidth"),true);
   assert.equal(await evaluate("document.querySelector('canvas').getContext('webgl2').getError()"),0);
+  if(visual||printReference){
+    // Sample before entering the island so physics have not advanced.
+    const scene=await retry(()=>evaluate(`(${captureScene.toString()})()`),'Spawn view did not render');
+    assert.deepEqual(failures,[]);
+    if(printReference) console.log(JSON.stringify(scene));
+    else {
+      const reference=JSON.parse(await readFile(new URL('./spawn-visual-reference.json',import.meta.url),'utf8'));
+      const comparison=differences(reference,scene);
+      assert.ok(comparison.passed,`Spawn view changed: ${JSON.stringify(comparison)}`);
+      console.log(`Spawn view matches reference (${scene.width}×${scene.height}; mean channel delta ${comparison.mean.toFixed(2)}, max ${comparison.max}).`);
+    }
+  } else {
   await tap('#enter');
   assert.equal(await evaluate("document.querySelector('#game').hasAttribute('data-playing')"),true);
   if(pacing){
@@ -211,6 +227,7 @@ try {
     assert.equal(await sounds(),1);
     assert.deepEqual(failures,[]);
     console.log('Browser smoke passed: WASM boot, WebGL 2, touch entry, visible terrain, block edit, saves, online/offline reload, and edit audio scheduling.');
+  }
   }
 } finally {
   socket?.close();

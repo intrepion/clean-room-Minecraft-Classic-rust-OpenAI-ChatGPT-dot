@@ -76,3 +76,25 @@ Builds use the checked-in descriptor to avoid requiring a Protobuf compiler on e
 protoc -I crates/server/proto --include_source_info \
   --descriptor_set_out=crates/server/proto/saves.pb crates/server/proto/saves.proto
 ```
+
+### Browser spawn visual reference
+
+With the production web build running on loopback and Chromium available:
+
+```sh
+node --test web/tests/visual-reference.test.mjs
+node web/tests/browser-smoke.mjs --visual-reference
+```
+
+Set `TEST_URL` if the preview does not use 127.0.0.1:4321, and include
+`PAGES_BASE` if it was set at build time. The test observes the fresh
+390×740 SwiftShader canvas before play begins. It compares 60 regional
+RGB averages (25 pixels sampled per region) against the tracked spawn
+reference; raw pixels stay in memory. Differences up to 4 mean and 24
+maximum RGB levels are allowed to tolerate small renderer differences.
+This checks broad layout and palette, not DOM, per-pixel fidelity or
+real hardware. It is an opt-in report, not a required CI or release gate.
+
+For an intentional visual change, inspect the scene and then use
+`--print-visual-reference` to obtain candidate measurements for review.
+Do not regenerate the reference just because a check fails.
