@@ -1,10 +1,19 @@
 package com.intrepion.ochrereach
 
 import android.app.Activity
+import android.graphics.Color
+import android.os.Build
 import android.opengl.GLSurfaceView
 import android.os.Bundle
 import android.view.Choreographer
+import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
+import android.view.WindowInsets
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 
 class MainActivity : Activity() {
     private lateinit var surface: GLSurfaceView
@@ -39,7 +48,59 @@ class MainActivity : Activity() {
                 true
             }
         }
-        setContentView(surface)
+        installControls()
+    }
+
+    @Suppress("DEPRECATION") // The fallback runs only on API 26–29.
+    private fun installControls() {
+        val wrap = FrameLayout.LayoutParams.WRAP_CONTENT
+        val fill = FrameLayout.LayoutParams.MATCH_PARENT
+        val root = FrameLayout(this)
+        root.isMotionEventSplittingEnabled = true
+        root.addView(surface, FrameLayout.LayoutParams(fill, fill))
+        val marker = TextView(this).apply {
+            text = getString(R.string.crosshair)
+            textSize = 22f
+            setTextColor(Color.WHITE)
+            setShadowLayer(3f, 0f, 1f, Color.BLACK)
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        root.addView(marker, FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER))
+
+        val tray = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun addButton(label: Int, action: () -> Unit) {
+            tray.addView(Button(this).apply {
+                setText(label)
+                setOnClickListener { if (active && hasWindowFocus()) action() }
+            }, LinearLayout.LayoutParams(wrap, wrap))
+        }
+        addButton(R.string.jump) { input.jump(); scheduleFrame() }
+        addButton(R.string.break_block) { edit(IslandSession.Edit.BREAK) }
+        addButton(R.string.place_block) { edit(IslandSession.Edit.OCHRE) }
+        val margin = (12 * resources.displayMetrics.density).toInt()
+        val trayLayout = FrameLayout.LayoutParams(wrap, wrap, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        trayLayout.bottomMargin = margin
+        root.addView(tray, trayLayout)
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            trayLayout.bottomMargin = margin + if (Build.VERSION.SDK_INT >= 30) {
+                insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).bottom
+            } else {
+                insets.systemWindowInsetBottom
+            }
+            tray.layoutParams = trayLayout
+            insets
+        }
+        setContentView(root)
+        root.requestApplyInsets()
+    }
+
+    private fun edit(action: IslandSession.Edit) {
+        if (!island.edit(action)) return
+        renderer.updateTerrain(island.terrainVertices())
+        surface.requestRender()
+        scheduleFrame() // Breaking a supporting block can start a fall.
     }
 
     private fun navigate(event: MotionEvent, midpoint: Float) {

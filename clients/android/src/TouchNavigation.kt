@@ -39,6 +39,7 @@ internal class TouchNavigation {
     private var lookDy = 0
     private var lateral = 0
     private var forward = 0
+    private var jumpQueued = false
 
     val walking: Boolean get() = lateral != 0 || forward != 0
 
@@ -89,11 +90,17 @@ internal class TouchNavigation {
     }
 
     fun reset() {
+        jumpQueued = false
         if (walkId != -1) up(walkId)
         if (lookId != -1) up(lookId)
     }
 
-    fun tick(island: IslandSession) = island.tick(lateral, forward, false)
+    fun jump() { jumpQueued = true }
+
+    fun tick(island: IslandSession) {
+        island.tick(lateral, forward, jumpQueued)
+        jumpQueued = false
+    }
 
     private fun axis(points: Float): Int = when {
         points >= 12f -> 1

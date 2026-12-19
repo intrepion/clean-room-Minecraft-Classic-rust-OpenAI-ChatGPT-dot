@@ -39,7 +39,10 @@ The activity shows the shared Rust island using Android OpenGL ES 3. The static
 view uploads one terrain buffer per context and redraws on demand. Drag on
 the left to walk and drag on the right to look. Movement runs at 60 fixed
 ticks per second with bounded catch-up, stops on touch release, and clears
-on focus loss or pause. A runtime test on a 16 KiB Android system is separate.
+on focus loss or pause. Jump starts a jump on the next simulation tick. Aim
+with the crosshair, then use Break or Place (ochre). Successful edits refresh
+the terrain buffer; camera movement does not. A runtime test on a 16 KiB
+Android system is separate.
 
 On Linux with EGL/GLES development headers and Mesa, this exercises the exact
 Android shader sources and shared world mesh offscreen in both orientations:

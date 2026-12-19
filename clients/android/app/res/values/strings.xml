@@ -2,4 +2,8 @@
 <resources>
     <string name="app_name">Ochre Reach</string>
     <string name="island_view">Ochre Reach island. Drag left to walk and right to look.</string>
+    <string name="crosshair" translatable="false">+</string>
+    <string name="jump">Jump</string>
+    <string name="break_block">Break</string>
+    <string name="place_block">Place</string>
 </resources>
