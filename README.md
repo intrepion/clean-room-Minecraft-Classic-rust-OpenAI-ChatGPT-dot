@@ -28,7 +28,7 @@ On desktop, **Enter** or a left click starts or resumes play. **Esc** or switchi
 cargo run --locked --release -p ochre-desktop --features gamepad
 ```
 
-Left stick walks, right stick looks, the bottom face button jumps, left/right triggers break/place, and the bumpers cycle materials. Center the sticks and release the buttons after connecting or returning to the game before trying fresh input. Keyboard and mouse still work. Movement is directional, not variable speed. On Linux, compiling this option requires `pkg-config` and the libudev development files, and the session must already have access to the controller. The default build does not include the controller backend.
+Left stick walks, right stick looks, the bottom face button jumps, left/right triggers break/place, and the bumpers cycle materials. The controller’s Start/Menu button starts, pauses, and resumes without grabbing the mouse. Center the sticks and release the buttons after connecting or returning to the game before trying fresh input. Keyboard and mouse still work. Movement is directional, not variable speed. On Linux, compiling this option requires `pkg-config` and the libudev development files, and the session must already have access to the controller. The default build does not include the controller backend.
 
 ## Optional local save server
 

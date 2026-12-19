@@ -3,7 +3,7 @@
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct Snapshot {
     pub(crate) sticks: [f32; 4],
-    pub(crate) buttons: [bool; 5],
+    pub(crate) buttons: [bool; 6],
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -13,12 +13,13 @@ pub(crate) struct Input {
     pub(crate) jump: bool,
     pub(crate) edit: i32,
     pub(crate) material: i32,
+    pub(crate) toggle_pause: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct Gate {
     armed: bool,
-    previous: [bool; 5],
+    previous: [bool; 6],
 }
 
 const DEAD_ZONE: f32 = 0.24;
@@ -44,7 +45,7 @@ impl Gate {
             return Input::default();
         }
 
-        let edge = std::array::from_fn::<_, 5, _>(|i| buttons[i] && !self.previous[i]);
+        let edge = std::array::from_fn::<_, 6, _>(|i| buttons[i] && !self.previous[i]);
         self.previous = buttons;
         let walk = |value: f32| {
             if value.abs() > DEAD_ZONE {
@@ -63,6 +64,7 @@ impl Gate {
             jump: edge[0],
             edit: i32::from(edge[2]) - i32::from(edge[1]),
             material: i32::from(edge[4]) - i32::from(edge[3]),
+            toggle_pause: edge[5],
         }
     }
 }
@@ -128,6 +130,7 @@ impl Controller {
                             Button::RightTrigger2,
                             Button::LeftTrigger,
                             Button::RightTrigger,
+                            Button::Start,
                         ]
                         .map(|button| pad.is_pressed(button)),
                     }));
@@ -149,7 +152,7 @@ mod tests {
         let neutral = Snapshot::default();
         let held = Snapshot {
             sticks: [0.9, 0.0, 0.0, 0.0],
-            buttons: [true, true, false, false, false],
+            buttons: [true, true, false, false, false, false],
         };
         assert_eq!(gate.sample(Some(held)), Input::default());
         assert_eq!(gate.sample(Some(neutral)), Input::default());
@@ -166,6 +169,24 @@ mod tests {
         assert_eq!(gate.sample(Some(held)), Input::default());
         gate.sample(Some(neutral));
         assert_eq!(gate.sample(Some(held)), first);
+    }
+
+    #[test]
+    fn start_is_a_fresh_edge_after_neutral() {
+        let mut gate = Gate::default();
+        let neutral = Snapshot::default();
+        let start = Snapshot {
+            buttons: [false, false, false, false, false, true],
+            ..neutral
+        };
+        assert!(!gate.sample(Some(start)).toggle_pause);
+        gate.sample(Some(neutral));
+        assert!(gate.sample(Some(start)).toggle_pause);
+        assert!(!gate.sample(Some(start)).toggle_pause);
+        gate.sample(None);
+        assert!(!gate.sample(Some(start)).toggle_pause);
+        gate.sample(Some(neutral));
+        assert!(gate.sample(Some(start)).toggle_pause);
     }
 
     #[test]
@@ -195,14 +216,14 @@ mod tests {
         assert_eq!(
             gate.sample(Some(Snapshot {
                 sticks: [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0],
-                buttons: [false, true, true, true, true],
+                buttons: [false, true, true, true, true, false],
             })),
             Input::default()
         );
         gate.sample(Some(Snapshot::default()));
         let input = gate.sample(Some(Snapshot {
             sticks: [0.0; 4],
-            buttons: [false, false, true, false, true],
+            buttons: [false, false, true, false, true, false],
         }));
         assert_eq!([input.edit, input.material], [1, 1]);
     }

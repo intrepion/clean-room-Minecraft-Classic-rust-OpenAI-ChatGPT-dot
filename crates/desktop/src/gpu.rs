@@ -180,6 +180,7 @@ impl Gpu {
         game: &Game,
         selected: usize,
         paused: bool,
+        controller_ready: bool,
     ) -> Result<bool, g::CreateSurfaceError> {
         let frame = match self.surface.get_current_texture() {
             g::CurrentSurfaceTexture::Success(f) | g::CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -224,7 +225,7 @@ impl Gpu {
             self.config.width as f32,
             self.config.height as f32,
             selected as f32,
-            0.0,
+            f32::from(u8::from(controller_ready)),
         ];
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&u));
