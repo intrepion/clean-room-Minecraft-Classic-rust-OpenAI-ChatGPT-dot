@@ -16,6 +16,23 @@ Core tests include replay/save round trips, movement/collision/edits, invalid sa
 
 RustSec and npm audits run in CI. The npm gate blocks high and critical findings. The locked Astro tree currently reports moderate transitive CSS selector advisories via its SVG optimizer. No untrusted SVG, selectors, or server-side rendering participate in this build. Track an upstream fix; do not use a forced downgrade to clear an audit number.
 
+### Curated gameplay mutation check
+
+From the repository root, with the pinned stable Rust compiler and Python 3:
+
+```sh
+python3 -B scripts/check-core-mutations.py
+```
+
+This compiles the original core tests, then runs them against seven temporary
+single-edit variants covering forward direction, jump, protected ground,
+placement rollback, invalid block IDs, shared faces and mesh buffer reuse.
+A variant counts only if it compiles and a named test fails. Source files in the
+checkout stay untouched. This is a bounded local report, not an exhaustive
+mutation score or a required CI gate. On Omarchy the first run detected six
+of seven; a direct movement test against the camera heading detected the
+previously surviving reversed-forward case.
+
 ### Reproducing the Linux desktop smoke
 
 On Linux with Sway and Mesa software GL already available, build and run:
