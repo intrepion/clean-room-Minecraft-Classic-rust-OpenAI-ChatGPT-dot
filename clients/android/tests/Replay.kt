@@ -68,7 +68,41 @@ private fun checkTouchNavigation() {
     }
 }
 
+private fun checkJumpAndEdits() {
+    IslandSession.new(20261219).use { island ->
+        val camera = FloatArray(6)
+        val input = TouchNavigation()
+        island.camera(camera)
+        val ground = camera[1]
+        input.jump()
+        input.jump()
+        input.tick(island)
+        island.camera(camera)
+        check(camera[1] > ground)
+        repeat(120) { input.tick(island) }
+        island.camera(camera)
+        check(camera[1] == ground)
+        input.jump()
+        input.reset()
+        input.tick(island)
+        island.camera(camera)
+        check(camera[1] == ground)
+
+        island.look(0, 60)
+        val before = island.snapshot()
+        check(island.edit(IslandSession.Edit.BREAK))
+        val broken = island.snapshot()
+        check(island.edit(IslandSession.Edit.OCHRE))
+        val replaced = island.snapshot()
+        val offset = 28 + 10 * 48 * 48 + 28 * 48 + 24
+        check(before[offset] != 0.toByte() && broken[offset] == 0.toByte() && replaced[offset] == 1.toByte())
+        check(before.indices.count { before[it] != broken[it] } == 1)
+        check(broken.indices.count { broken[it] != replaced[it] } == 1)
+    }
+}
+
 fun main() {
+    checkJumpAndEdits()
     checkTouchNavigation()
     checkTerrainInput()
     val snapshot = IslandSession.new(87).use { island ->
