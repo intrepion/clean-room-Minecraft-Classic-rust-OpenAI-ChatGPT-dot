@@ -97,3 +97,38 @@ On Omarchy ARM64 with Rust 1.100.1 (Dec 19, 2026), ten launches had per-launch
 p50s of 0.383–0.390 ms for break and 0.383–0.387 ms for place (rounded);
 p95 stayed below 0.420 ms in both cases. This is a local CPU baseline,
 not a frame-time result or a CI threshold.
+
+## Browser draw pacing (software reference)
+
+Build the production bundle and serve it locally:
+
+```sh
+./scripts/build-web.sh
+npm --prefix web run preview -- --host 127.0.0.1 --port 4321
+```
+
+In another shell, run the opt-in benchmark from the repository root:
+
+```sh
+TEST_URL=http://127.0.0.1:4321/ CHROMIUM=chromium \
+  node web/tests/browser-smoke.mjs --draw-pacing
+```
+
+If built with `PAGES_BASE`, add that path to `TEST_URL`. Each launch uses
+a new Chromium profile, a 390×740 canvas at DPR 1, and software SwiftShader.
+It enters the fresh island using a touch event, then alternates small
+horizontal touch movements through the game's normal look handler.
+The test observes 150 WebGL draw submissions; it discards the first 29
+intervals and emits the remaining 120 with nearest-rank p50/p95/p99.
+The bundle is unchanged; the test adds a thin draw wrapper in the
+test browser only and does not read pixels during measurement.
+
+These are intervals between WebGL draws during a moving camera workload.
+They include browser scheduling but do not measure GPU completion,
+presentation, input latency, idle rendering, or physical display FPS.
+Compare repeated runs on the same browser/backend and canvas size; no
+timing threshold is enforced.
+
+Three Omarchy ARM64 launches with Chromium 159.0.8154.112 (Dec 19, 2026)
+reported p50 16.7 ms, p95 16.9–33.4 ms, and p99 16.9–33.5 ms across
+launches. The tail varied even at the same settings.
