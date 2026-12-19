@@ -1,4 +1,5 @@
 #include <jni.h>
+#include <string.h>
 #include "ochre_mobile.h"
 
 #define JNI_METHOD(name) Java_com_intrepion_ochrereach_Native_##name
@@ -73,4 +74,37 @@ JNIEXPORT jboolean JNICALL JNI_METHOD(save)(JNIEnv *env, jobject self, jlong han
     const bool written = ochre_game_save(game(handle), (uint8_t *)data, length);
     (*env)->ReleaseByteArrayElements(env, bytes, data, written ? 0 : JNI_ABORT);
     return written ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL JNI_METHOD(camera)(JNIEnv *env, jobject self, jlong handle,
+                                         jfloatArray out) {
+    (void)self;
+    if (!out || (*env)->GetArrayLength(env, out) != 6) return;
+    const OchreCamera camera = ochre_game_camera(game(handle));
+    const jfloat fields[] = {
+        camera.x, camera.y, camera.z,
+        camera.direction_x, camera.direction_y, camera.direction_z,
+    };
+    (*env)->SetFloatArrayRegion(env, out, 0, 6, fields);
+}
+
+JNIEXPORT jint JNICALL JNI_METHOD(meshFloatCount)(JNIEnv *env, jobject self, jlong handle) {
+    (void)env;
+    (void)self;
+    const OchreMesh mesh = ochre_game_mesh(game(handle));
+    return mesh.len <= INT32_MAX / sizeof(float) ? (jint)mesh.len : -1;
+}
+
+JNIEXPORT jboolean JNICALL JNI_METHOD(copyMesh)(JNIEnv *env, jobject self, jlong handle,
+                                               jobject out) {
+    (void)self;
+    if (!out) return JNI_FALSE;
+    const OchreMesh mesh = ochre_game_mesh(game(handle));
+    if (!mesh.data || !mesh.len || mesh.len > INT32_MAX / sizeof(float)) return JNI_FALSE;
+    void *target = (*env)->GetDirectBufferAddress(env, out);
+    const jlong capacity = (*env)->GetDirectBufferCapacity(env, out);
+    const size_t bytes = mesh.len * sizeof(float);
+    if (!target || capacity < (jlong)bytes) return JNI_FALSE;
+    memcpy(target, mesh.data, bytes);
+    return JNI_TRUE;
 }
