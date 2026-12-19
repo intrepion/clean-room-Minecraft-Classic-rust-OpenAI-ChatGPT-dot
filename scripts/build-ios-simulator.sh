@@ -16,6 +16,6 @@ lib="${CARGO_TARGET_DIR:-target}/$rust_target/release/libochre_mobile.a"
 mkdir -- "$app"
 cp clients/ios/App/Info.plist clients/ios/App/Island.metal "$app/"
 xcrun --sdk iphonesimulator swiftc -swift-version 6 -O -target "$swift_target" -sdk "$sdk" \
-  -I crates/mobile/include clients/ios/App/OchreReach.swift clients/ios/Sources/IslandSession.swift \
+  -I crates/mobile/include clients/ios/App/OchreReach.swift clients/ios/Sources/*.swift \
   "$lib" -framework SwiftUI -framework MetalKit -framework UIKit -o "$app/OchreReach"
 codesign --force --sign - "$app"

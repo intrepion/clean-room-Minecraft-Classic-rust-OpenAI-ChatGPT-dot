@@ -16,7 +16,7 @@ if [[ $(uname -s) == Linux ]]; then
   extra=(-ldl -lpthread -lm)
 fi
 swiftc -swift-version 6 -warnings-as-errors -O -module-cache-path "$work/modules" \
-  -I crates/mobile/include clients/ios/Sources/IslandSession.swift clients/ios/Tests/Replay.swift \
+  -I crates/mobile/include clients/ios/Sources/*.swift clients/ios/Tests/Replay.swift \
   "$target/release/libochre_mobile.a" "${extra[@]}" -o "$work/replay-swift"
 "$work/replay-swift" >"$work/swift.save"
 "$target/release/examples/replay" --bytes >"$work/rust.save"
