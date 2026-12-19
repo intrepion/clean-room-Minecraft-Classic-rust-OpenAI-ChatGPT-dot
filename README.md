@@ -2,6 +2,8 @@
 
 A clean-room voxel sandbox about building on an ochre island. Wander the terraces, excavate cliffs, or turn the shore into a workshop. There are no recipes, enemies, accounts, or required servers in this slice. The code, procedural scenery, materials, and branding were made for this project, without copying code or assets from Minecraft or Windkiln.
 
+**[Play Ochre Reach in your browser](https://intrepion.github.io/clean-room-Minecraft-Classic-rust-OpenAI-ChatGPT-dot/)**
+
 ## Play locally
 
 Use Rust 1.100.1, the `wasm32-unknown-unknown` target, and Node 26.15.1 (Astro 7.5.2). The browser needs WebGL 2. For native rendering use a supported Metal, Vulkan, Direct3D 12, or OpenGL ES adapter where available.
@@ -32,4 +34,4 @@ npm --prefix web run test:smoke
 
 Run the browser smoke against the built local preview. Set `CHROMIUM` if the executable is not named `chromium`, or `TEST_URL` for a different localhost port or base. Run the replay check after the WASM build. See [architecture](docs/architecture.md), [benchmarks](docs/benchmarks.md), and [glossary](docs/glossary.md).
 
-GitHub Actions builds the browser client and Windows/macOS/Linux desktop clients. Pages deployment is ready to enable for main once Pages is configured and the project’s visibility is chosen. No runtime backend is required for the web client.
+GitHub Actions builds the browser client and Windows/macOS/Linux desktop clients. The web client deploys to GitHub Pages from main. No runtime backend is required for the web client.
