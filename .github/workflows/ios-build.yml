@@ -8,6 +8,7 @@ on:
       - 'Cargo.*'
       - 'scripts/build-ios-simulator.sh'
       - 'scripts/verify-ios-render.py'
+      - 'scripts/ios_simulator.py'
       - '.github/workflows/ios-build.yml'
   workflow_dispatch:
 permissions:
