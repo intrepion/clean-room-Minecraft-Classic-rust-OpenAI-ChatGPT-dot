@@ -56,3 +56,20 @@ Android shader sources and shared world mesh offscreen in both orientations:
 
 The host test checks for both sky and terrain pixels. It does not launch the
 APK or exercise Android surface callbacks.
+
+## Runtime check on a disposable 16 KiB emulator
+
+Use a booted, personal-data-free Android emulator and the exact test APK from
+the build above. The command refuses physical devices, non-16-KiB systems,
+and emulators already containing Ochre Reach. It installs the APK, requires
+both visible sky and terrain while the app is foregrounded, force-stops it,
+then checks another launch. It samples frames in memory and removes only the
+fresh test install. This does not test touch input or save persistence.
+
+```sh
+python3 -B scripts/test-android-runtime.py
+python3 -B scripts/android_runtime.py --serial emulator-5554 --disposable /tmp/OchreReach-test.apk
+```
+
+Use the exact serial shown by `adb devices`. An Android runtime result must
+come from the second command; parser tests and the host EGL check do not count.
