@@ -23,6 +23,7 @@ struct IslandClock {
 struct TouchNavigation {
     private(set) var lateral: Int32 = 0
     private(set) var forward: Int32 = 0
+    private var jumpQueued = false
     private var lookX: Int32 = 0
     private var lookY: Int32 = 0
 
@@ -40,8 +41,11 @@ struct TouchNavigation {
         lookY = 0
     }
 
-    func tick(_ game: IslandSession) {
-        game.tick(lateral: lateral, forward: forward, jump: false)
+    mutating func requestJump() { jumpQueued = true }
+
+    mutating func tick(_ game: IslandSession) {
+        game.tick(lateral: lateral, forward: forward, jump: jumpQueued)
+        jumpQueued = false
     }
 
     mutating func look(_ game: IslandSession, x: Double, y: Double) -> Bool {

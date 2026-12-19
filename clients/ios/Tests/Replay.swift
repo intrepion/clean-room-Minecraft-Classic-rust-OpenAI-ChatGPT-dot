@@ -30,6 +30,7 @@ struct Replay {
             throw CheckFailure.unexpectedResult
         } catch IslandSession.Failure.invalidSnapshot {}
         try testNavigation()
+        try testJumpAndEdit()
         try testStorage()
         FileHandle.standardOutput.write(bytes)
     }
@@ -80,6 +81,32 @@ struct Replay {
         }
         input.stopLooking()
         guard input.look(game, x: 20, y: 0) else { throw CheckFailure.unexpectedResult }
+    }
+
+    static func testJumpAndEdit() throws {
+        let game = try IslandSession(seed: 20261219)
+        var input = TouchNavigation()
+        let ground = game.camera().position.y
+        input.requestJump()
+        input.requestJump()
+        input.tick(game)
+        guard game.camera().position.y > ground else { throw CheckFailure.unexpectedResult }
+        for _ in 0..<120 { input.tick(game) }
+        guard game.camera().position.y == ground else { throw CheckFailure.unexpectedResult }
+        input.requestJump()
+        input = TouchNavigation()
+        input.tick(game)
+        guard game.camera().position.y == ground else { throw CheckFailure.unexpectedResult }
+
+        game.look(dx: 0, dy: 600)
+        let oldMesh = game.terrainVertices()
+        guard game.withTerrainVertices({ Array($0) }) == oldMesh,
+              game.edit(.breakBlock),
+              game.terrainVertices() != oldMesh else { throw CheckFailure.unexpectedResult }
+        let afterBreak = try game.snapshot()
+        guard game.edit(.ochre), try game.snapshot() != afterBreak else {
+            throw CheckFailure.unexpectedResult
+        }
     }
 
     static func testStorage() throws {

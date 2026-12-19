@@ -32,7 +32,10 @@ On macOS with Xcode selected, add the simulator target matching the host
 Drag on the lower-left pad to walk and release to stop. Drag on the right
 half of the screen to look around. Movement advances the Rust simulation at
 60 Hz and caps catch-up at five ticks. Metal redraws on camera changes,
-reusing the original terrain buffer. Jump and block editing are not yet wired. It compiles the
+reusing the terrain buffer while walking and looking. Tap Jump to hop. Aim
+with the center crosshair, then tap Break or Place (ochre). A successful edit
+uploads the updated Rust mesh directly, without making a second Swift vertex
+array. It compiles the
 small shader at launch for bring-up; move to a bundled Metal library before
 measuring production startup. The app restores a local world on launch and saves atomically when entering
 the background. An unreadable or invalid existing world is never overwritten.

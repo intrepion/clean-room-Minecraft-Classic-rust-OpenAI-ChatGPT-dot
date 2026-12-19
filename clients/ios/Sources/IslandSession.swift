@@ -56,11 +56,16 @@ final class IslandSession {
         )
     }
 
-    /// Returns owned XYZ/RGB vertices. Call on load and successful edits, not on every frame.
-    func terrainVertices() -> [Float] {
+    /// Borrows XYZ/RGB vertices only for the duration of the callback.
+    /// Do not keep the pointer or call back into this session from the callback.
+    func withTerrainVertices<T>(_ body: (UnsafeBufferPointer<Float>) -> T) -> T {
         let mesh = ochre_game_mesh(game)
-        guard let data = mesh.data, mesh.len > 0 else { return [] }
-        return Array(UnsafeBufferPointer(start: data, count: mesh.len))
+        return body(UnsafeBufferPointer(start: mesh.data, count: mesh.len))
+    }
+
+    /// Returns owned XYZ/RGB vertices for host tools that need to retain them.
+    func terrainVertices() -> [Float] {
+        withTerrainVertices { Array($0) }
     }
 
     func snapshot() throws -> Data {

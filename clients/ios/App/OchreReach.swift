@@ -28,6 +28,10 @@ private final class TerrainController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         NotificationCenter.default.addObserver(
+            self, selector: #selector(resumeNavigation),
+            name: UIApplication.didBecomeActiveNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
             self, selector: #selector(stopNavigation),
             name: UIApplication.willResignActiveNotification, object: nil
         )
@@ -35,6 +39,15 @@ private final class TerrainController: UIViewController {
             self, selector: #selector(didEnterBackground),
             name: UIApplication.didEnterBackgroundNotification, object: nil
         )
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        resumeNavigation()
+    }
+
+    @objc private func resumeNavigation() {
+        if viewIfLoaded?.window != nil, storage != nil { startClock() }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -106,6 +119,25 @@ private final class TerrainController: UIViewController {
         }
     }
 
+    @objc private func jump() {
+        input.requestJump()
+        startClock()
+    }
+
+    @objc private func breakBlock() { edit(.breakBlock) }
+    @objc private func placeBlock() { edit(.ochre) }
+
+    private func edit(_ action: IslandSession.Edit) {
+        guard let world = storage?.session, let renderer, world.edit(action) else { return }
+        if !renderer.reloadTerrain() {
+            showFailure("Terrain could not be redrawn.")
+            stopNavigation()
+            return
+        }
+        view.setNeedsDisplay()
+        startClock()
+    }
+
     private func installNavigation(on surface: MTKView) {
         let lookArea = UIView()
         let walkArea = UILabel()
@@ -128,8 +160,44 @@ private final class TerrainController: UIViewController {
             area.translatesAutoresizingMaskIntoConstraints = false
             surface.addSubview(area)
         }
+        func actionButton(_ title: String, _ id: String, _ action: Selector) -> UIButton {
+            var configuration = UIButton.Configuration.filled()
+            configuration.title = title
+            configuration.baseBackgroundColor = UIColor.black.withAlphaComponent(0.65)
+            configuration.baseForegroundColor = .white
+            let button = UIButton(configuration: configuration)
+            button.accessibilityIdentifier = id
+            button.addTarget(self, action: action, for: .touchUpInside)
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            return button
+        }
+
+        let actions = UIStackView(arrangedSubviews: [
+            actionButton("Jump", "jump", #selector(jump)),
+            actionButton("Break", "break-block", #selector(breakBlock)),
+            actionButton("Place", "place-block", #selector(placeBlock)),
+        ])
+        actions.axis = .vertical
+        actions.spacing = 6
+        actions.translatesAutoresizingMaskIntoConstraints = false
+        surface.addSubview(actions)
+
+        let aim = UILabel()
+        aim.text = "+"
+        aim.font = .monospacedSystemFont(ofSize: 19, weight: .medium)
+        aim.textColor = .white
+        aim.shadowColor = .black
+        aim.shadowOffset = CGSize(width: 1, height: 1)
+        aim.isAccessibilityElement = false
+        aim.translatesAutoresizingMaskIntoConstraints = false
+        surface.addSubview(aim)
+
         let safe = surface.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
+            aim.centerXAnchor.constraint(equalTo: surface.centerXAnchor),
+            aim.centerYAnchor.constraint(equalTo: surface.centerYAnchor),
+            actions.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+            actions.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -12),
             walkArea.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
             walkArea.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -12),
             walkArea.widthAnchor.constraint(equalToConstant: 116),
@@ -234,17 +302,16 @@ private final class TerrainRenderer: NSObject, MTKViewDelegate {
     private let queue: any MTLCommandQueue
     private let pipeline: any MTLRenderPipelineState
     private let depth: any MTLDepthStencilState
-    private let vertices: any MTLBuffer
-    private let vertexCount: Int
+    private var terrain: (buffer: any MTLBuffer, count: Int)
+    private let device: any MTLDevice
     private let world: IslandSession
 
     init(view: MTKView, device: any MTLDevice, world: IslandSession) throws {
-        let mesh = world.terrainVertices()
-        guard let buffer = mesh.withUnsafeBytes({ bytes in
-            bytes.baseAddress.flatMap { device.makeBuffer(bytes: $0, length: bytes.count) }
-        }) else { throw SetupError.terrain }
-        self.vertices = buffer
-        self.vertexCount = mesh.count / 6
+        guard let terrain = Self.makeTerrain(device: device, world: world) else {
+            throw SetupError.terrain
+        }
+        self.terrain = terrain
+        self.device = device
         self.world = world
         guard let queue = device.makeCommandQueue() else { throw SetupError.commandQueue }
         self.queue = queue
@@ -273,6 +340,23 @@ private final class TerrainRenderer: NSObject, MTKViewDelegate {
         super.init()
     }
 
+    private static func makeTerrain(device: any MTLDevice, world: IslandSession)
+        -> (buffer: any MTLBuffer, count: Int)? {
+        world.withTerrainVertices { mesh in
+            let bytes = UnsafeRawBufferPointer(mesh)
+            guard let base = bytes.baseAddress, !bytes.isEmpty,
+                  let buffer = device.makeBuffer(bytes: base, length: bytes.count) else { return nil }
+            return (buffer, mesh.count / 6)
+        }
+    }
+
+    func reloadTerrain() -> Bool {
+        guard let replacement = Self.makeTerrain(device: device, world: world) else { return false }
+        // Already submitted command buffers retain the previous buffer.
+        terrain = replacement
+        return true
+    }
+
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
         view.setNeedsDisplay()
     }
@@ -290,9 +374,9 @@ private final class TerrainRenderer: NSObject, MTKViewDelegate {
         )
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depth)
-        encoder.setVertexBuffer(vertices, offset: 0, index: 0)
+        encoder.setVertexBuffer(terrain.buffer, offset: 0, index: 0)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout.size(ofValue: uniforms), index: 1)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertexCount)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: terrain.count)
         encoder.endEncoding()
         commands.present(drawable)
         commands.commit()
