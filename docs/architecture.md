@@ -31,3 +31,20 @@ wgpu's GL backend, with no files written to the isolated game data directory.
 This catches window, surface, and pipeline startup failures without using a
 desktop session or a player's save. It does not measure performance or verify
 pixels, input, hardware graphics, or Windows/macOS runtime behavior.
+
+### Mobile engine boundary
+
+`ochre-mobile` exposes an opaque, single-owner C handle around the same
+deterministic Rust game as desktop and web. Swift will call the C ABI directly;
+the Kotlin app will use a thin JNI adapter. The C header is
+`crates/mobile/include/ochre_mobile.h`. The bridge does not own a render loop,
+UI, file paths, or platform permissions. The shell supplies one command per
+60 Hz simulation tick and persists the existing OCR1 snapshot off the frame path.
+Refresh GPU mesh data on initial load or a successful edit, not every tick.
+The bridge reuses a CPU mesh buffer; the shell must consume or copy the borrowed
+view before another call and never use it asynchronously.
+
+On a Linux host with a C compiler, `./scripts/verify-mobile-abi.sh` builds a
+small C consumer and compares its 600-tick snapshot byte-for-byte with the native
+Rust replay. Rust target checks do not establish that an iOS or Android app
+links, renders, or runs on a device; those are separate milestones.

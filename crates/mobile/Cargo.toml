@@ -1,0 +1,12 @@
+[package]
+name = "ochre-mobile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+island-core = { path = "../core" }
