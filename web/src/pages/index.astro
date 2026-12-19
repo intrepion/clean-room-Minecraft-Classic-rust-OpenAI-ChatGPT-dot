@@ -16,7 +16,10 @@ const wasm = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/game.wasm`;
     <canvas id="world" aria-label="Ochre Reach first-person island view"></canvas>
     <header>
       <div class="brand"><span class="mark" aria-hidden="true">◒</span><div>Ochre Reach<small>ISLAND WORKSHOP</small></div></div>
-      <button id="save" type="button" disabled>Save world</button>
+      <div class="header-actions">
+        <button id="sound" type="button" aria-pressed="true" title="Toggle edit sounds (M)">Sound</button>
+        <button id="save" type="button" disabled>Save world</button>
+      </div>
     </header>
     <div class="crosshair" aria-hidden="true">+</div>
     <section id="intro">

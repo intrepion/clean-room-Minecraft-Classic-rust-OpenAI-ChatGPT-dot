@@ -43,21 +43,40 @@ try {
     if(result.exceptionDetails)throw new Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);
     return result.result.value;
   }
+  async function tap(selector) {
+    const point=await evaluate(`(() => {
+      const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return {x:r.x+r.width/2,y:r.y+r.height/2};
+    })()`);
+    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
+    await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  }
+  const sounds=()=>evaluate('window.ochreTestSounds');
   const ready=()=>evaluate("document.querySelector('#enter')?.disabled === false");
   await send('Runtime.enable');
   await send('Page.enable');
   await send('Page.addScriptToEvaluateOnNewDocument',{source:`
+    window.ochreTestSounds=0;
+    const start=AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start=function(...args){
+      const output=start.apply(this,args);
+      if(this.context.state==='running' && this.buffer?.duration>0) window.ochreTestSounds++;
+      return output;
+    };
     const originalGetContext=HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext=function(type,options){
       return originalGetContext.call(this,type,type==='webgl2'?{...options,preserveDrawingBuffer:true}:options);
     };
   `});
   await send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:740,deviceScaleFactor:1,mobile:true});
   await send('Page.navigate',{url:base});
   try {await retry(ready,'Game did not boot');} catch(e){throw new Error((await evaluate("document.querySelector('#status')?.textContent"))||e.message,{cause:e});}
   assert.equal(await evaluate('document.title'), 'Ochre Reach · Island Workshop');
+  assert.equal(await evaluate("document.querySelector('#save').getBoundingClientRect().right <= innerWidth"),true);
   assert.equal(await evaluate("document.querySelector('canvas').getContext('webgl2').getError()"),0);
-  assert.equal(await evaluate("document.querySelector('#enter').click();document.querySelector('#game').hasAttribute('data-playing')"),true);
+  await tap('#enter');
+  assert.equal(await evaluate("document.querySelector('#game').hasAttribute('data-playing')"),true);
   await retry(()=>evaluate(`(() => {
     const gl=document.querySelector('canvas').getContext('webgl2');
     const width=gl.drawingBufferWidth,height=gl.drawingBufferHeight;
@@ -77,6 +96,20 @@ try {
   // Save encoding v1 stores voxel IDs after its 28-byte header.
   const voxels = () => evaluate("atob(localStorage.getItem('ochre-reach:world:v1')).slice(28)");
   const beforeEdit=await voxels();
+  // Aim high enough to miss the island. A rejected edit must stay silent.
+  await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:60,y:360}]});
+  await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:60,y:100}]});
+  await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await wait(100);
+  await tap('[data-edit="0"]');
+  await evaluate("document.querySelector('#save').click()");
+  assert.equal(await voxels(),beforeEdit);
+  assert.equal(await sounds(),0);
+  // Restore the initial pitch, then use the existing downward edit gesture.
+  await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:60,y:100}]});
+  await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:60,y:360}]});
+  await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await wait(100);
   await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:60,y:120}]});
   await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:60,y:350}]});
   await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
@@ -87,6 +120,7 @@ try {
     return edited!==beforeEdit&&edited;
   },'Breaking a block did not change the saved voxels');
   assert.equal([...afterEdit].filter((v,i)=>v!==beforeEdit[i]).length,1);
+  assert.equal(await sounds(),1);
   await evaluate('window.__ochreBeforeReload = true');
   await send('Page.reload');
   await retry(()=>evaluate("!window.__ochreBeforeReload && document.querySelector('#enter')?.disabled === false"),'Game did not reload');
@@ -102,8 +136,22 @@ try {
   assert.equal(await evaluate("document.querySelector('#status').textContent"),'Local world restored.');
   await evaluate("document.querySelector('#save').click()");
   assert.equal(await voxels(),afterEdit);
+  await tap('#enter');
+  await wait(100);
+  await tap('[data-edit="1"]');
+  const afterPlace=await retry(async()=>{
+    const edited=await voxels();
+    return edited!==afterEdit&&edited;
+  },'Placing a block offline did not change the saved voxels');
+  assert.equal([...afterPlace].filter((v,i)=>v!==afterEdit[i]).length,1);
+  assert.equal(await sounds(),1);
+  await tap('#sound');
+  assert.equal(await evaluate("document.querySelector('#sound').getAttribute('aria-pressed')"),'false');
+  await tap('[data-edit="0"]');
+  await retry(async()=>await voxels()===afterEdit,'Muted edit did not update the world');
+  assert.equal(await sounds(),1);
   assert.deepEqual(failures,[]);
-  console.log('Browser smoke passed: WASM boot, WebGL 2, touch entry, visible terrain, block edit, saves, online and offline reload.');
+  console.log('Browser smoke passed: WASM boot, WebGL 2, touch entry, visible terrain, block edit, saves, online/offline reload, and edit audio scheduling.');
 } finally {
   socket?.close();
   if(browser.exitCode===null){browser.kill();await once(browser,'exit');}
