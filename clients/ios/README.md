@@ -50,3 +50,20 @@ python3 scripts/verify-ios-render.py /tmp/OchreReach.app
 
 This is a coarse first-frame smoke, not an exact image baseline, physical-device
 test, or graphics-performance benchmark.
+
+## Edited world fixture
+
+Generate three deterministic snapshots in a fresh directory:
+
+```sh
+fixtures="$(mktemp -d)"
+./scripts/verify-swift-binding.sh --edit-save-fixture "$fixtures"
+```
+
+`before.save` aims at a single clay block. `broken.save` is the expected
+background save after Break; `replaced.save` is the expected save after
+relaunching and tapping Place. The host test uses the real Rust engine and
+checks full snapshots, including that 120 ticks of settling don't alter any
+other bytes. A successful Place on the stale, unbroken world cannot produce
+the expected replacement. These fixtures prepare the simulator lifecycle test;
+generating them does not send a touch or background an app.

@@ -5,6 +5,14 @@ enum CheckFailure: Error { case unexpectedResult }
 @main
 struct Replay {
     static func main() throws {
+        let fixture = try editSaveFixture()
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--edit-save-fixture" {
+            let directory = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+            try fixture.before.write(to: directory.appendingPathComponent("before.save"), options: .withoutOverwriting)
+            try fixture.broken.write(to: directory.appendingPathComponent("broken.save"), options: .withoutOverwriting)
+            try fixture.replaced.write(to: directory.appendingPathComponent("replaced.save"), options: .withoutOverwriting)
+            return
+        }
         let engine = try IslandSession(seed: 87)
         let initialMesh = engine.terrainVertices()
         guard !initialMesh.isEmpty,
@@ -107,6 +115,45 @@ struct Replay {
         guard game.edit(.ochre), try game.snapshot() != afterBreak else {
             throw CheckFailure.unexpectedResult
         }
+    }
+
+    /// Produce a non-ochre target and prove that skipping any input or restoring
+    /// the wrong world cannot satisfy the expected voxel bytes.
+    static func editSaveFixture() throws -> (before: Data, broken: Data, replaced: Data) {
+        let headerSize = 28  // OCR1 magic + six little-endian i32 fields.
+        let seeded = try IslandSession(seed: 20261219)
+        seeded.look(dx: 0, dy: 60) // Aim at terrain past the spawn point.
+        var before = try seeded.snapshot()
+        guard seeded.edit(.breakBlock) else { throw CheckFailure.unexpectedResult }
+        let seedAfterBreak = try seeded.snapshot()
+        let changed = (headerSize..<before.count).filter { before[$0] != seedAfterBreak[$0] }
+        guard changed.count == 1, let target = changed.first, seedAfterBreak[target] == 0 else {
+            throw CheckFailure.unexpectedResult
+        }
+        before[target] = IslandSession.Edit.clay.rawValue
+        let world = try IslandSession(snapshot: before)
+        guard world.edit(.breakBlock) else { throw CheckFailure.unexpectedResult }
+        for _ in 0..<120 { world.tick(lateral: 0, forward: 0, jump: false) }
+        let broken = try world.snapshot()
+        var expectedBroken = before
+        expectedBroken[target] = 0
+        guard broken == expectedBroken else { throw CheckFailure.unexpectedResult }
+
+        let restored = try IslandSession(snapshot: broken)
+        guard restored.edit(.ochre) else { throw CheckFailure.unexpectedResult }
+        for _ in 0..<120 { restored.tick(lateral: 0, forward: 0, jump: false) }
+        let replaced = try restored.snapshot()
+        var expectedReplaced = before
+        expectedReplaced[target] = IslandSession.Edit.ochre.rawValue
+        guard replaced == expectedReplaced else { throw CheckFailure.unexpectedResult }
+
+        for stale in [before, broken] {
+            guard stale != replaced else { throw CheckFailure.unexpectedResult }
+        }
+        let staleWorld = try IslandSession(snapshot: before)
+        _ = staleWorld.edit(.ochre)
+        guard try staleWorld.snapshot() != replaced else { throw CheckFailure.unexpectedResult }
+        return (before, broken, replaced)
     }
 
     static func testStorage() throws {
