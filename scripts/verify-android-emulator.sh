@@ -30,13 +30,16 @@ mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" "$work/sdk"
 export ANDROID_HOME="$work/sdk" ANDROID_SDK_ROOT="$work/sdk"
 cp -R -- "$sdk/licenses" "$ANDROID_SDK_ROOT/licenses"
 for tool in platform-tools emulator cmdline-tools; do
-  ln -s -- "$sdk/$tool" "$ANDROID_SDK_ROOT/$tool"
+  # The SDK manager may update an image's emulator dependency.
+  # Copy into the scratch SDK so it never follows a link into the base image.
+  mkdir -p "$ANDROID_SDK_ROOT/$tool"
+  cp -a -- "$sdk/$tool/." "$ANDROID_SDK_ROOT/$tool/"
 done
-sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
-avdmanager="$sdk/cmdline-tools/latest/bin/avdmanager"
+sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+avdmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager"
 timeout 240 "$sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" "$image"
 printf 'no\n' | "$avdmanager" create avd --name ochre-16k --package "$image" --abi x86_64
-emulator=("$sdk/emulator/emulator" -avd ochre-16k -port 5556 -no-window
+emulator=("$ANDROID_SDK_ROOT/emulator/emulator" -avd ochre-16k -port 5556 -no-window
   -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 2048)
 if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
   # Select the existing KVM group for this subprocess on the disposable runner.
