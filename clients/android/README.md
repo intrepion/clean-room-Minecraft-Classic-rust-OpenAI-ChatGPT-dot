@@ -16,6 +16,23 @@ The test runs JNI with the JVM's native-call checks enabled. It verifies
 snapshot round trips, invalid input, session closure, and block edits, then
 compares all 55,324 bytes of a 600-tick replay against the native Rust result.
 
-This step does not produce an APK or use an Android runtime. Android NDK
-linking, an app entry point, terrain rendering, and device controls are
-separate steps.
+## Test APK
+
+On a supported Android NDK host with JDK 25, a Kotlin compiler, Android SDK
+Platform 37.0, Build Tools 37.0.0, and NDK 30.0.16248370:
+
+```sh
+export ANDROID_HOME=/path/to/android/sdk
+export JAVA_HOME=/path/to/jdk-25
+rustup target add aarch64-linux-android x86_64-linux-android
+./scripts/build-android-apk.sh /tmp/OchreReach-test.apk
+```
+
+The build uses the official SDK commands directly. It installs nothing and
+creates a fresh disposable test key, not a distributable release signature.
+It verifies that the final signed APK contains both uncompressed native
+libraries and checks their ELF and APK alignment against the
+[Android 16 KiB guidance](https://developer.android.com/guide/practices/page-sizes).
+The initial activity only shows “Ochre Reach: engine ready” after creating a
+Rust world, ticking, and round-tripping its snapshot. Rendering, device
+controls, and a runtime test on a 16 KiB Android system are separate checks.
