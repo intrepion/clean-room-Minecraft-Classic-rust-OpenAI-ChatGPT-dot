@@ -3,3 +3,7 @@ name = "island-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+
+[[example]]
+name = "edit_mesh"
+test = true

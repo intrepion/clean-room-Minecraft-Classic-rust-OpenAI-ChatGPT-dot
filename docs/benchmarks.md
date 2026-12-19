@@ -74,3 +74,26 @@ script grew from 6,899 to 7,916 bytes (+1,017). Gzip `-n -9` grew from
 timings. There are no new packages, audio assets, or WASM changes; two short
 buffers are synthesized on demand and reused. The 600-tick native/WASM
 world replay is unchanged.
+
+## CPU edit and mesh rebuild
+
+Run ten fresh, uninstrumented release processes on a quiet host:
+
+```sh
+cargo build --locked --release -p island-core --example edit_mesh
+for i in $(seq 10); do ./target/release/examples/edit_mesh; done
+```
+
+Use your target directory if it differs (and the `.exe` suffix on Windows).
+Each process uses seed 87 and a fixed spawn aim. It warms both terrain
+variants, then times 100 break/replace pairs. Each sample includes the
+raycast edit and a full CPU mesh rebuild into a reused buffer. The fixture
+checks for 16,360 triangles after breaking, 16,352 after restoring, and no
+buffer growth during the measured loop. JSON reports nearest-rank
+p50/p95/p99 separately for each edit; timings exclude warm-up, startup,
+draws, GPU uploads and presentation.
+
+On Omarchy ARM64 with Rust 1.100.1 (Dec 19, 2026), ten launches had per-launch
+p50s of 0.383–0.390 ms for break and 0.383–0.387 ms for place (rounded);
+p95 stayed below 0.420 ms in both cases. This is a local CPU baseline,
+not a frame-time result or a CI threshold.
