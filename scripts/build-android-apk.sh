@@ -35,7 +35,7 @@ mkdir "$work/classes" "$work/dex"
 "$jdk/bin/javac" --release 8 -Xlint:-options -d "$work/classes" \
   "$work/generated/com/intrepion/ochrereach/R.java"
 kotlinc -Werror -jvm-target 1.8 -classpath "$platform:$work/classes" \
-  clients/android/src/IslandSession.kt "$app"/*.kt -d "$work/classes"
+  clients/android/src/*.kt "$app"/*.kt -d "$work/classes"
 "$jdk/bin/jar" cf "$work/app.jar" -C "$work/classes" .
 "$tools/d8" --release --min-api 26 --lib "$platform" --output "$work/dex" \
   "$work/app.jar" "$kotlin_lib"

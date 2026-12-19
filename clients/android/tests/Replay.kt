@@ -26,7 +26,50 @@ private fun checkTerrainInput() {
     check(retained[0].isFinite())
 }
 
+private fun checkTouchNavigation() {
+    val clock = IslandClock()
+    check(clock.ticks(1_000_000_000) == 0)
+    check(clock.ticks(1_008_333_333) == 0)
+    check(clock.ticks(1_016_666_667) == 1)
+    check(clock.ticks(1_050_000_001) == 2)
+    check(clock.ticks(8_000_000_000) == 5)
+    check(clock.ticks(7_000_000_000) == 0)
+    clock.reset()
+    check(clock.ticks(90_000_000_000) == 0)
+
+    IslandSession.new(20261219).use { island ->
+        val camera = FloatArray(6)
+        val input = TouchNavigation()
+        island.camera(camera)
+        val start = camera.copyOf()
+        input.down(9, 40f, 80f, 100f)
+        input.down(3, 150f, 80f, 100f)
+        check(!input.move(9, 45f, 73f, island) && !input.walking)
+        input.move(9, 40f, 63f, island)
+        check(input.walking)
+        input.tick(island)
+        island.camera(camera)
+        check(camera[2] > start[2])
+        check(input.move(3, 170f, 80f, island))
+        check(!input.move(3, 170f, 80f, island))
+        island.camera(camera)
+        check(camera[3] != start[3])
+        input.up(3)
+        check(input.walking && !input.move(3, 185f, 80f, island))
+        input.up(9)
+        val stopped = camera.copyOf()
+        input.tick(island)
+        island.camera(camera)
+        check(!input.walking && camera[0] == stopped[0] && camera[2] == stopped[2])
+        input.down(3, 150f, 80f, 100f)
+        check(input.move(3, 170f, 80f, island))
+        input.reset()
+        check(!input.move(3, 190f, 80f, island))
+    }
+}
+
 fun main() {
+    checkTouchNavigation()
     checkTerrainInput()
     val snapshot = IslandSession.new(87).use { island ->
         repeat(600) { tick ->
