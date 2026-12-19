@@ -3,6 +3,7 @@ import json
 import pathlib
 import plistlib
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -42,7 +43,7 @@ def build_test_runner(root, app, binary):
 
 def save_location(phone):
     container = pathlib.Path(sim("get_app_container", phone, BUNDLE, "data",
-                                 capture=True).stdout.strip())
+                                 capture=True, timeout=90).stdout.strip())
     if f"/Devices/{phone}/data/Containers/Data/Application/" not in str(container):
         raise RuntimeError("Unexpected data path for the isolated simulator")
     return container / SAVE_PATH
@@ -90,12 +91,21 @@ def run_phase(phone, test_run, root, test):
         "-resultBundlePath", str(root / f"{test}.xcresult"), timeout=225)
 
 
+def remove_phone(phone):
+    # Deletion is still attempted if CoreSimulator does not answer shutdown.
+    try:
+        sim("shutdown", phone, check=False, timeout=20)
+    except subprocess.TimeoutExpired:
+        print("Simulator shutdown timed out; attempting deletion", file=sys.stderr)
+    sim("delete", phone, timeout=30)
+
+
 def verify(app):
     info = plistlib.loads((app / "Info.plist").read_bytes())
     binary = info.get("CFBundleExecutable")
     if info.get("CFBundleIdentifier") != BUNDLE or binary != "OchreReach":
         raise RuntimeError("Supply the Ochre Reach simulator bundle")
-    catalog = json.loads(sim("list", "runtimes", "-j", capture=True).stdout)
+    catalog = json.loads(sim("list", "runtimes", "-j", capture=True, timeout=75).stdout)
     runtime, device = pick_device(catalog)
     with tempfile.TemporaryDirectory(prefix="ochre-ios-lifecycle-") as folder:
         root = pathlib.Path(folder)
@@ -111,16 +121,20 @@ def verify(app):
                 raise RuntimeError(f"Wrong fixture size: {phase}")
         test_run, exact = build_test_runner(root, app, binary)
         name = f"Ochre Reach lifecycle {uuid.uuid4()}"
-        phone = sim("create", name, device, runtime, capture=True).stdout.strip()
+        phone = sim("create", name, device, runtime, capture=True, timeout=75).stdout.strip()
+        failed = True
         try:
-            sim("boot", phone)
+            print("Booting the isolated iPhone simulator", flush=True)
+            sim("boot", phone, timeout=75)
             sim("bootstatus", phone, "-b", timeout=165)
             sim("install", phone, str(exact), timeout=105)
+            print("Installed the verified app; resolving its save container", flush=True)
             save = save_location(phone)
             save.parent.mkdir(parents=True, exist_ok=True)
             with save.open("xb") as output:
                 output.write(before)
 
+            print("Seeded the exact fixture; starting Break and Home", flush=True)
             run_phase(phone, test_run, root, "testBreakAndBackground")
             save = poll_save(phone, save, fixtures / "broken.save", before, "Break then Home")
             # XCTest may terminate the target itself during teardown.
@@ -128,9 +142,14 @@ def verify(app):
 
             run_phase(phone, test_run, root, "testPlaceAfterRelaunch")
             poll_save(phone, save, fixtures / "replaced.save", before, "Relaunch, Place then Home")
+            failed = False
         finally:
-            sim("shutdown", phone, check=False)
-            sim("delete", phone)
+            try:
+                remove_phone(phone)
+            except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+                if not failed:
+                    raise
+                print(f"Simulator cleanup also failed: {error}", file=sys.stderr)
 
 
 if __name__ == "__main__":
