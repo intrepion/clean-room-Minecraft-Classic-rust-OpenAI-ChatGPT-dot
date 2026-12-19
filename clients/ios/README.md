@@ -33,7 +33,9 @@ On macOS with Xcode selected, add the simulator target matching the host
 The output shows a static first-person view of the shared terrain. This slice
 uses MetalKit redraw-on-demand and uploads the terrain once. It compiles the
 small shader at launch for bring-up; move to a bundled Metal library before
-measuring production startup. Touch controls and persistence are follow-up work. Hosted CI builds the
+measuring production startup. The app restores a local world on launch and saves atomically when entering
+the background. An unreadable or invalid existing world is never overwritten.
+Touch controls are follow-up work. Hosted CI builds the
 simulator bundle and checks that a fresh iPhone simulator shows both terrain
 and sky. No screenshot is uploaded or retained. Reproduce the test on a Mac
 with an installed iOS simulator runtime:

@@ -17,6 +17,7 @@ final class IslandSession {
     }
 
     private let game: OpaquePointer
+    static var snapshotSize: Int { ochre_game_save_size() }
 
     init(seed: UInt32) throws {
         guard let game = ochre_game_create(seed) else { throw Failure.createFailed }
@@ -24,7 +25,7 @@ final class IslandSession {
     }
 
     init(snapshot: Data) throws {
-        guard snapshot.count == ochre_game_save_size(),
+        guard snapshot.count == Self.snapshotSize,
               let game = snapshot.withUnsafeBytes({ bytes in
                   ochre_game_load(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
               }) else { throw Failure.invalidSnapshot }
@@ -63,7 +64,7 @@ final class IslandSession {
     }
 
     func snapshot() throws -> Data {
-        var bytes = Data(count: ochre_game_save_size())
+        var bytes = Data(count: Self.snapshotSize)
         let saved = bytes.withUnsafeMutableBytes { output in
             ochre_game_save(game, output.bindMemory(to: UInt8.self).baseAddress, output.count)
         }

@@ -18,6 +18,46 @@ private struct TerrainView: UIViewControllerRepresentable {
 
 private final class TerrainController: UIViewController {
     private var renderer: TerrainRenderer?
+    private var storage: IslandStorage?
+    private var storageNotice: UILabel?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(didEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification, object: nil
+        )
+    }
+
+    @objc private func didEnterBackground() {
+        do {
+            try storage?.save()
+        } catch {
+            showStorageNotice("Could not save the island.")
+        }
+    }
+
+    private func showStorageNotice(_ text: String) {
+        if let notice = storageNotice {
+            notice.text = text
+            return
+        }
+        let notice = UILabel()
+        notice.text = text
+        notice.textColor = .white
+        notice.backgroundColor = UIColor.black.withAlphaComponent(0.75)
+        notice.font = .preferredFont(forTextStyle: .footnote)
+        notice.numberOfLines = 0
+        notice.textAlignment = .center
+        notice.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(notice)
+        NSLayoutConstraint.activate([
+            notice.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            notice.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            notice.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
+        ])
+        storageNotice = notice
+    }
 
     override func loadView() {
         guard let device = MTLCreateSystemDefaultDevice() else {
@@ -32,11 +72,24 @@ private final class TerrainController: UIViewController {
         surface.isPaused = true
         surface.enableSetNeedsDisplay = true
         do {
-            let renderer = try TerrainRenderer(view: surface, device: device, seed: 20261219)
+            guard let support = FileManager.default.urls(
+                for: .applicationSupportDirectory, in: .userDomainMask
+            ).first else {
+                showFailure("Could not locate local island storage.")
+                return
+            }
+            let path = support.appendingPathComponent("Ochre Reach", isDirectory: true)
+                .appendingPathComponent("island.save")
+            let storage = try IslandStorage.open(at: path, seed: 20261219)
+            let renderer = try TerrainRenderer(view: surface, device: device, world: storage.session)
+            self.storage = storage
             self.renderer = renderer
             surface.delegate = renderer
             view = surface
             surface.setNeedsDisplay()
+            if !storage.canSave {
+                showStorageNotice("Existing save could not be opened. It won’t be overwritten.")
+            }
         } catch {
             showFailure("The island could not be drawn: \(error)")
         }
@@ -63,8 +116,7 @@ private final class TerrainRenderer: NSObject, MTKViewDelegate {
     private let vertexCount: Int
     private let camera: IslandSession.Camera
 
-    init(view: MTKView, device: any MTLDevice, seed: UInt32) throws {
-        let world = try IslandSession(seed: seed)
+    init(view: MTKView, device: any MTLDevice, world: IslandSession) throws {
         let mesh = world.terrainVertices()
         guard let buffer = mesh.withUnsafeBytes({ bytes in
             bytes.baseAddress.flatMap { device.makeBuffer(bytes: $0, length: bytes.count) }
