@@ -41,14 +41,12 @@ timeout 300 "$sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --channel=0 emulator "$
 [[ -x "$ANDROID_SDK_ROOT/emulator/emulator" ]]
 printf 'no\n' | "$avdmanager" create avd --name ochre-16k --package "$image" --abi x86_64
 emulator=("$ANDROID_SDK_ROOT/emulator/emulator" -avd ochre-16k -port 5556 -no-window
-  -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 2048)
+  -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -memory 2048)
+boot_budget=230
 if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
-  # Select the existing KVM group for this subprocess on the disposable runner.
-  # Do not chmod devices, install packages, or edit host configuration.
-  [[ -c /dev/kvm ]] || { echo 'Hosted runner has no KVM device.' >&2; exit 1; }
-  emulator=(sudo -n -u "$(id -un)" -g "$(stat -c %G /dev/kvm)" --
-    env HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_SDK_ROOT"
-    ANDROID_USER_HOME="$ANDROID_USER_HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" "${emulator[@]}")
+  echo "KVM is not accessible; using bounded software emulation."
+  emulator+=(-accel off)
+  boot_budget=480
 fi
 adb=("$sdk/platform-tools/adb" -s "$serial")
 if "${adb[@]}" get-state >/dev/null 2>&1; then
@@ -58,7 +56,7 @@ fi
 "${emulator[@]}" >"$work/emulator.log" 2>&1 &
 emu_pid=$!
 booted=
-deadline=$((SECONDS + 230))
+deadline=$((SECONDS + boot_budget))
 while (( SECONDS < deadline )); do
   kill -0 "$emu_pid" 2>/dev/null || { echo 'Emulator stopped before boot.' >&2; exit 1; }
   complete="$(timeout 4 "${adb[@]}" shell getprop sys.boot_completed 2>/dev/null || true)"
