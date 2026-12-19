@@ -42,7 +42,10 @@ ticks per second with bounded catch-up, stops on touch release, and clears
 on focus loss or pause. Jump starts a jump on the next simulation tick. Aim
 with the crosshair, then use Break or Place (ochre). Successful edits refresh
 the terrain buffer; camera movement does not. A runtime test on a 16 KiB
-Android system is separate.
+Android system is separate. If you leave the app after moving or editing,
+it atomically replaces the local save in private app storage. It restores that
+save on launch and preserves unreadable or malformed files rather than
+overwriting them.
 
 On Linux with EGL/GLES development headers and Mesa, this exercises the exact
 Android shader sources and shared world mesh offscreen in both orientations:

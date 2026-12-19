@@ -1,5 +1,8 @@
 package com.intrepion.ochrereach
 
+import java.io.IOException
+import java.nio.file.Files
+
 private fun checkTerrainInput() {
     val camera = FloatArray(6)
     val retained = IslandSession.new(20261219).use { island ->
@@ -101,7 +104,57 @@ private fun checkJumpAndEdits() {
     }
 }
 
+private fun checkLocalStorage() {
+    val directory = Files.createTempDirectory("ochre-android-save-")
+    val file = directory.resolve("island.save")
+    try {
+        val broken = IslandStorage.open(file, 20261219).use { storage ->
+            check(storage.canSave && !Files.exists(file))
+            storage.island.look(0, 60)
+            check(storage.island.edit(IslandSession.Edit.BREAK))
+            val bytes = storage.island.snapshot()
+            check(storage.save() && Files.readAllBytes(file).contentEquals(bytes))
+            bytes
+        }
+        val placed = IslandStorage.open(file, 0).use { storage ->
+            check(storage.canSave && storage.island.snapshot().contentEquals(broken))
+            check(storage.island.edit(IslandSession.Edit.OCHRE))
+            val bytes = storage.island.snapshot()
+            check(storage.save() && Files.readAllBytes(file).contentEquals(bytes))
+            bytes
+        }
+        IslandStorage.open(file, 0).use { check(it.island.snapshot().contentEquals(placed)) }
+
+        val malformed = placed.copyOf().apply { this[0] = 0 }
+        for (bad in listOf(malformed, placed.copyOf(placed.size - 1), placed.copyOf(placed.size + 1))) {
+            Files.write(file, bad)
+            IslandStorage.open(file, 87).use { storage ->
+                check(!storage.canSave && !storage.save())
+                check(storage.island.snapshot().size == placed.size)
+            }
+            check(Files.readAllBytes(file).contentEquals(bad))
+        }
+        val inaccessible = directory.resolve("not-a-file")
+        Files.createDirectory(inaccessible)
+        IslandStorage.open(inaccessible, 87).use { storage ->
+            check(!storage.canSave && !storage.save())
+        }
+        Files.delete(inaccessible)
+        val refusing = directory.resolve("refusing")
+        IslandStorage.open(refusing, 87).use { storage ->
+            Files.createDirectory(refusing)
+            check(runCatching { storage.save() }.exceptionOrNull() is IOException)
+            check(Files.isDirectory(refusing))
+        }
+        Files.delete(refusing)
+        Files.list(directory).use { check(it.count() == 1L) }
+    } finally {
+        directory.toFile().deleteRecursively()
+    }
+}
+
 fun main() {
+    checkLocalStorage()
     checkJumpAndEdits()
     checkTouchNavigation()
     checkTerrainInput()
