@@ -47,3 +47,21 @@ measured launches (not compositor memory), and binary size and SHA-256.
 Record the source revision and Mesa/Sway versions alongside comparisons.
 This is a software startup baseline, not cold boot, an interactive frame-time
 benchmark, or a measure of GPU usage.
+
+### Optional desktop controller size
+
+Omarchy ARM64, Rust 1.100.1, release profile (thin LTO and stripped symbols).
+The uninstrumented desktop executable was 8,396,672 bytes both before this
+change and with the `gamepad` feature off. With `gamepad` enabled it was
+8,855,432 bytes (+458,760 bytes, about 5.5%) and linked nine additional
+target-specific Cargo packages, including GilRs and its evdev adapter.
+Physical controller latency, frame pacing and compatibility were not measured.
+
+Repeat with either no features or `--features gamepad`:
+
+```sh
+cargo build --locked --release -p ochre-desktop --features gamepad
+wc -c target/release/ochre-desktop
+cargo tree --locked -p ochre-desktop --features gamepad --edges normal --prefix none \
+  | sed 's/ (\*)$//' | sort -u
+```

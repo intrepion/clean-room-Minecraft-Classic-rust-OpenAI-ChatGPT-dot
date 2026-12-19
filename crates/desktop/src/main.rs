@@ -1,3 +1,5 @@
+#[cfg(any(feature = "gamepad", test))]
+mod gamepad;
 mod gpu;
 
 use gpu::Gpu;
@@ -90,6 +92,8 @@ struct App {
     dirty: bool,
     next: Instant,
     jump: bool,
+    #[cfg(feature = "gamepad")]
+    controller: Option<gamepad::Controller>,
     smoke: bool,
     frames: u32,
     smoke_deadline: Instant,
@@ -100,6 +104,10 @@ impl App {
         self.captured = false;
         self.keys.clear();
         self.jump = false;
+        #[cfg(feature = "gamepad")]
+        if let Some(controller) = &mut self.controller {
+            controller.interrupt();
+        }
         if let Some(w) = &self.window {
             let _ = w.set_cursor_grab(CursorGrabMode::None);
             w.set_cursor_visible(true);
@@ -274,13 +282,39 @@ impl ApplicationHandler for App {
             let pressed = |a, b| i32::from(self.keys.contains(&a) || self.keys.contains(&b));
             while now >= self.next {
                 let before = self.game.camera();
+                #[cfg(feature = "gamepad")]
+                let pad = self
+                    .controller
+                    .as_mut()
+                    .map_or_else(gamepad::Input::default, gamepad::Controller::poll);
+                #[cfg(feature = "gamepad")]
+                let ([side, ahead], jump) = {
+                    if pad.look != [0; 2] {
+                        self.game.look(pad.look[0], pad.look[1]);
+                    }
+                    if pad.material != 0 {
+                        self.selected = (self.selected as i32 + pad.material)
+                            .rem_euclid(BLOCKS.len() as i32)
+                            as usize;
+                        self.dirty = true;
+                    }
+                    (pad.walk, pad.jump)
+                };
+                #[cfg(not(feature = "gamepad"))]
+                let (side, ahead, jump) = (0, 0, false);
                 self.game.tick(
-                    pressed(KeyCode::KeyD, KeyCode::ArrowRight)
+                    side + pressed(KeyCode::KeyD, KeyCode::ArrowRight)
                         - pressed(KeyCode::KeyA, KeyCode::ArrowLeft),
-                    pressed(KeyCode::KeyW, KeyCode::ArrowUp)
+                    ahead + pressed(KeyCode::KeyW, KeyCode::ArrowUp)
                         - pressed(KeyCode::KeyS, KeyCode::ArrowDown),
-                    std::mem::take(&mut self.jump),
+                    std::mem::take(&mut self.jump) || jump,
                 );
+                #[cfg(feature = "gamepad")]
+                match pad.edit {
+                    -1 => self.dirty |= self.game.edit(Edit::Break),
+                    1 => self.dirty |= self.game.edit(Edit::Place(BLOCKS[self.selected])),
+                    _ => {}
+                }
                 self.dirty |= before != self.game.camera();
                 self.next += STEP;
             }
@@ -327,6 +361,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dirty: true,
         next: now,
         jump: false,
+        #[cfg(feature = "gamepad")]
+        controller: if smoke {
+            None
+        } else {
+            gamepad::Controller::new()
+                .inspect_err(|error| eprintln!("Controller unavailable: {error}"))
+                .ok()
+        },
         smoke,
         frames: 0,
         smoke_deadline: now + Duration::from_secs(10),
