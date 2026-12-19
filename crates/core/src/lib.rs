@@ -419,6 +419,73 @@ mod tests {
     }
 
     #[test]
+    fn protected_floor_and_blocked_placement_are_no_ops() {
+        let mut g = Game::new(0);
+        g.voxels.fill(0);
+        g.p = [10 * S + S / 2, S, 10 * S + S / 2];
+        g.voxels[index([10, 0, 10]).unwrap()] = Block::Chalk as u8;
+        g.pitch = -995;
+        let before = g.save();
+        let revision = g.revision();
+        assert!(!g.edit(Edit::Break), "the bottom layer is protected");
+        assert!(
+            !g.edit(Edit::Place(Block::Ochre)),
+            "placing would intersect the player"
+        );
+        assert_eq!(g.save(), before);
+        assert_eq!(g.revision(), revision);
+
+        g.pitch = 995;
+        assert!(
+            !g.edit(Edit::Break),
+            "aiming at the empty sky has no target"
+        );
+        assert_eq!(g.revision(), revision);
+    }
+
+    #[test]
+    fn invalid_pose_metadata_and_embedded_player_are_rejected() {
+        let g = Game::new(3);
+        let good = g.save();
+        for (offset, value) in [(8, -1_i32), (12, W * S), (16, -281), (20, 4096), (24, 996)] {
+            let mut invalid = good.clone();
+            invalid[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+            assert!(
+                Game::load(&invalid).is_none(),
+                "accepted invalid field at {offset}"
+            );
+        }
+        let mut embedded = good;
+        embedded[28 + index(cell(g.p)).unwrap()] = Block::Ochre as u8;
+        assert!(Game::load(&embedded).is_none());
+    }
+
+    #[test]
+    fn mesher_removes_shared_faces_and_winds_exterior_outward() {
+        let mut g = Game::new(0);
+        g.voxels.fill(0);
+        let mut mesh = Vec::new();
+        g.voxels[index([10, 5, 10]).unwrap()] = Block::Ochre as u8;
+        g.mesh(&mut mesh);
+        assert_eq!(mesh.len(), 36 * 6);
+        let center = [10.5, 5.5, 10.5];
+        for triangle in mesh.as_chunks::<18>().0 {
+            let a: [f32; 3] = std::array::from_fn(|i| triangle[6 + i] - triangle[i]);
+            let b: [f32; 3] = std::array::from_fn(|i| triangle[12 + i] - triangle[i]);
+            let n = [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ];
+            let outward: f32 = (0..3).map(|i| n[i] * (triangle[i] - center[i])).sum();
+            assert!(outward > 0.0);
+        }
+        g.voxels[index([11, 5, 10]).unwrap()] = Block::Teal as u8;
+        g.mesh(&mut mesh);
+        assert_eq!(mesh.len(), 60 * 6, "one shared face removed from each cube");
+    }
+
+    #[test]
     fn mesh_is_repeatable_and_well_formed() {
         let g = Game::new(73);
         let mut a = Vec::new();
