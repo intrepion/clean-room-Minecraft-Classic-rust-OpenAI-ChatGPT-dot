@@ -1,8 +1,11 @@
 """Report native Rust line coverage for each platform adapter separately."""
+import argparse
 from pathlib import Path
 import json
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,7 +36,60 @@ def owned_lines(files, root):
     return counts
 
 
-def report(work):
+def export_coverage(profile, profdata, cov, raw, binaries, format_args):
+    checked([profdata, "merge", "-sparse", *raw, "-o", profile])
+    objects = [item for binary in binaries[1:] for item in ("-object", binary)]
+    return checked([cov, "export", *format_args, f"-instr-profile={profile}", binaries[0], *objects])
+
+
+def desktop_lcov(output):
+    root = ROOT / "crates" / "desktop" / "src"
+    files = {}
+    lines = None
+    for row in output.splitlines():
+        if row.startswith("SF:"):
+            source = (ROOT / row[3:]).resolve()
+            lines = files.setdefault(source.name, {}) if source.parent == root else None
+        elif row.startswith("DA:") and lines is not None:
+            line, count = map(int, row[3:].split(",")[:2])
+            lines[line] = lines.get(line, False) or count > 0
+        elif row == "end_of_record":
+            lines = None
+    return files
+
+
+def combine_desktop_lines(unit, smoke):
+    # Compare source lines, not function hashes: the bin and test binaries
+    # may have different cfg(test) bodies and Cargo feature unification.
+    added = {}
+    covered = count = 0
+    for name in sorted(unit.keys() | smoke.keys()):
+        before, after = unit.get(name, {}), smoke.get(name, {})
+        added[name] = sum(hit and not before.get(line, False) for line, hit in after.items())
+        covered += sum(before.values()) + added[name]
+        count += len(before.keys() | after.keys())
+    return {"lines": {"covered": covered, "count": count}, "additional_covered_lines": added}
+
+
+def first_frame(work, env):
+    if sys.platform != "linux" or not all(shutil.which(tool) for tool in ("sway", "swaymsg", "timeout")):
+        raise RuntimeError("Desktop first-frame coverage requires Linux with Sway and software GL")
+    # This instrumented build is not the uninstrumented release benchmark.
+    env["LLVM_PROFILE_FILE"] = str(work / "build-%m-%p.profraw")
+    built = checked(["cargo", "build", "--locked", "--profile", "test", "-p", COMPONENTS["desktop"],
+                     "--message-format=json"], env=env)
+    binary, = [entry["executable"] for line in built.splitlines() if line.startswith("{")
+               for entry in (json.loads(line),) if entry.get("reason") == "compiler-artifact"
+               and entry.get("executable") and entry.get("target", {}).get("name") == COMPONENTS["desktop"]]
+    env["LLVM_PROFILE_FILE"] = str(work / "first-frame-%m-%p.profraw")
+    output = checked([ROOT / "scripts" / "smoke-desktop-linux.sh", binary], env=env)
+    profiles = sorted(work.glob("first-frame-*.profraw"))
+    if "desktop smoke: presented one frame" not in output or not profiles:
+        raise RuntimeError("The desktop smoke did not present and emit a profile")
+    return binary, profiles
+
+
+def report(work, desktop_smoke=False):
     sysroot = Path(checked(["rustc", "--print", "sysroot"]).strip())
     rust = checked(["rustc", "-vV"]).splitlines()
     host = next(line.removeprefix("host: ") for line in rust if line.startswith("host: "))
@@ -68,20 +124,40 @@ def report(work):
     raw = sorted(work.glob("suite-*.profraw"))
     if any(not list(work.glob(f"suite-{i}-*.profraw")) for i in range(len(binaries))):
         raise RuntimeError("Not every native suite emitted coverage")
-    profile = work / "merged.profdata"
-    checked([profdata, "merge", "-sparse", *raw, "-o", profile])
-    objects = [item for binary in binaries[1:] for item in ("-object", binary)]
-    output = json.loads(checked([cov, "export", "-summary-only", f"-instr-profile={profile}",
-                                 binaries[0], *objects]))
-    files = [file for unit in output["data"] for file in unit["files"]]
-    return {
+    summary = json.loads(export_coverage(work / "tests.profdata", profdata, cov, raw, binaries,
+                                         ["-summary-only"]))
+    files = [file for unit in summary["data"] for file in unit["files"]]
+    results = {
         "compiler": rust[0], "host": host, "test_executables": len(binaries),
         "scope": "Native default-feature tests and authored crates/*/src only; lines, not branches",
         "lines": {part: owned_lines(files, ROOT / "crates" / part / "src")
                   for part in COMPONENTS},
     }
+    if desktop_smoke:
+        unit = desktop_lcov(export_coverage(work / "tests.profdata", profdata, cov, raw,
+                                            binaries, ["-format=lcov"]))
+        measured = {"covered": sum(sum(v.values()) for v in unit.values()),
+                    "count": sum(map(len, unit.values()))}
+        if not measured["count"]:
+            raise RuntimeError("No authored desktop test coverage")
+        binary, first_frame_profiles = first_frame(work, env)
+        smoke = desktop_lcov(export_coverage(work / "frame.profdata", profdata, cov,
+                                             first_frame_profiles, [binary], ["-format=lcov"]))
+        if not smoke:
+            raise RuntimeError("No authored desktop frame coverage")
+        results["desktop_tests_plus_first_frame"] = {
+            "scope": "LCOV source-line union; private Linux software GL, one frame and clean exit",
+            "test_lines": measured,
+            **combine_desktop_lines(unit, smoke),
+        }
+    return results
+
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--desktop-smoke", action="store_true",
+                        help="also measure a private Linux software-GL first frame")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="ochre-adapter-cov-") as folder:
-        print(json.dumps(report(Path(folder)), indent=2))
+        print(json.dumps(report(Path(folder), desktop_smoke=args.desktop_smoke), indent=2))

@@ -10,7 +10,7 @@ RUSTUP_TOOLCHAIN=1.100.1 python3 -B scripts/report-rust-adapter-coverage.py
 The helper builds and runs the default-feature native test binaries for
 `island-browser`, `ochre-desktop`, `ochre-mobile` and `ochre-server`, then
 merges LLVM counters. Compilation and profiles are confined to a disposable
-target. The game binaries are not launched. Compare the same OS, Rust version,
+target. By default no game binaries are launched. Compare the same OS, Rust version,
 features, and test selection when assessing changes. Use fresh reports for
 each source revision.
 
@@ -37,3 +37,25 @@ on-device coverage. Default desktop coverage does not exercise the optional
 controller driver or real window/GPU callbacks. The browser smoke, headless
 desktop launch, Android host checks and iOS simulator tests are separate
 evidence. There is no new CI or merge threshold.
+
+## Optional desktop startup integration coverage
+
+With the existing Linux Sway/software-GL smoke prerequisites:
+
+```sh
+RUSTUP_TOOLCHAIN=1.100.1 python3 -B scripts/report-rust-adapter-coverage.py --desktop-smoke
+```
+
+The default native test report is unchanged. The extra report launches one
+instrumented desktop binary in the private headless compositor. It compares
+the source-line sets from the separately exported test and app profiles
+rather than merging their potentially different function layouts. This
+measures startup, initial mesh upload and presentation, not keyboard or
+controller input, resize, loss of focus, a physical GPU, or frame timing.
+
+On Omarchy ARM64 (Rust 1.100.1, Dec 19), the LCOV line-set report measured
+377/776 lines from the native tests and 657/776 after adding the one-frame
+run. The 280 extra lines were 223 in the renderer and 57 in desktop
+startup/event handling. The LCOV export and the summary table above use
+different LLVM line accounting, so compare these two LCOV values only
+with one another. Neither measurement sets a threshold.
