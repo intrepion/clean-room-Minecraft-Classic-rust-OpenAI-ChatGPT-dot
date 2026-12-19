@@ -377,6 +377,23 @@ mod tests {
     }
 
     #[test]
+    fn forward_and_backward_follow_the_camera_heading() {
+        for (quarter_turn, [dx, dz]) in [(false, [0, 77]), (true, [77, 0])] {
+            for direction in [-1, 1] {
+                let mut g = Game::new(0);
+                g.voxels.fill(0);
+                g.p = [20 * S, 10 * S, 20 * S];
+                if quarter_turn {
+                    g.look(512, 0);
+                }
+                let [x, _, z] = g.p;
+                g.tick(0, direction, false);
+                assert_eq!([g.p[0] - x, g.p[2] - z], [dx * direction, dz * direction]);
+            }
+        }
+    }
+
+    #[test]
     fn validates_save_before_restore() {
         let mut b = Game::new(3).save();
         assert!(Game::load(&b[..b.len() - 1]).is_none());
