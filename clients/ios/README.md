@@ -33,6 +33,14 @@ On macOS with Xcode selected, add the simulator target matching the host
 The output shows a static first-person view of the shared terrain. This slice
 uses MetalKit redraw-on-demand and uploads the terrain once. It compiles the
 small shader at launch for bring-up; move to a bundled Metal library before
-measuring production startup. Touch controls, persistence and a verified
-simulator rendering test are still needed. Hosted CI builds the simulator bundle
-but does not install it or publish it.
+measuring production startup. Touch controls and persistence are follow-up work. Hosted CI builds the
+simulator bundle and checks that a fresh iPhone simulator shows both terrain
+and sky. No screenshot is uploaded or retained. Reproduce the test on a Mac
+with an installed iOS simulator runtime:
+
+```sh
+python3 scripts/verify-ios-render.py /tmp/OchreReach.app
+```
+
+This is a coarse first-frame smoke, not an exact image baseline, physical-device
+test, or graphics-performance benchmark.

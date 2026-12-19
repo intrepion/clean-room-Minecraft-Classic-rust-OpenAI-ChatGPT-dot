@@ -7,6 +7,7 @@ on:
       - 'crates/mobile/**'
       - 'Cargo.*'
       - 'scripts/build-ios-simulator.sh'
+      - 'scripts/verify-ios-render.py'
       - '.github/workflows/ios-build.yml'
   workflow_dispatch:
 permissions:
@@ -14,6 +15,7 @@ permissions:
 jobs:
   simulator:
     runs-on: macos-latest
+    timeout-minutes: 8
     env:
       RUSTUP_TOOLCHAIN: 1.100.1
     steps:
@@ -28,3 +30,5 @@ jobs:
           esac
       - name: Link the simulator application
         run: ./scripts/build-ios-simulator.sh "$RUNNER_TEMP/OchreReach.app"
+      - name: Launch the built app and verify terrain pixels
+        run: python3 scripts/verify-ios-render.py "$RUNNER_TEMP/OchreReach.app"
