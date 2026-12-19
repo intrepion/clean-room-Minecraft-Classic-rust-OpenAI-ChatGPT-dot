@@ -14,7 +14,7 @@ cargo build --locked --release -p island-core --example replay
   -Wl,--exclude-libs,ALL -Wl,--no-undefined \
   clients/android/jni/bridge.c "$target/release/libochre_mobile.a" \
   -ldl -lpthread -lm -o "$work/libochre_android.so"
-kotlinc -Werror clients/android/src/IslandSession.kt clients/android/tests/Replay.kt -include-runtime -d "$work/replay.jar"
+kotlinc -Werror clients/android/src/*.kt clients/android/tests/Replay.kt -include-runtime -d "$work/replay.jar"
 "$jdk/bin/java" -Xcheck:jni --enable-native-access=ALL-UNNAMED -Djava.library.path="$work" -jar "$work/replay.jar" > "$work/kotlin.save"
 "$target/release/examples/replay" --bytes > "$work/rust.save"
 cmp "$work/kotlin.save" "$work/rust.save"

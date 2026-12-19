@@ -11,7 +11,7 @@ import javax.microedition.khronos.opengles.GL10
 /** Initial static view. The GL thread owns its context and receives no Rust handle. */
 internal class TerrainRenderer(
     private val vertices: FloatBuffer,
-    private val camera: FloatArray,
+    initialCamera: FloatArray,
     private val vertexSource: String,
     private val fragmentSource: String,
 ) : GLSurfaceView.Renderer {
@@ -23,6 +23,12 @@ internal class TerrainRenderer(
     private var scale = 1f
     private var drawable = false
     private val vertexCount = vertices.remaining() / 6
+    private val latestCamera = initialCamera.copyOf()
+    private val drawCamera = FloatArray(6)
+
+    fun updateCamera(camera: FloatArray) {
+        synchronized(latestCamera) { camera.copyInto(latestCamera) }
+    }
 
     override fun onSurfaceCreated(unused: GL10?, config: EGLConfig?) {
         // A recreated context has no previous program or buffer handles.
@@ -76,8 +82,9 @@ internal class TerrainRenderer(
         glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
         glUseProgram(program)
         glBindVertexArray(vao)
-        glUniform3fv(eye, 1, camera, 0)
-        glUniform3fv(direction, 1, camera, 3)
+        synchronized(latestCamera) { latestCamera.copyInto(drawCamera) }
+        glUniform3fv(eye, 1, drawCamera, 0)
+        glUniform3fv(direction, 1, drawCamera, 3)
         glUniform1f(inverseAspect, scale)
         glDrawArrays(GL_TRIANGLES, 0, vertexCount)
     }
