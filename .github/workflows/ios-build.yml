@@ -1,0 +1,30 @@
+name: Verify iOS simulator build
+on:
+  pull_request:
+    paths:
+      - 'clients/ios/**'
+      - 'crates/core/**'
+      - 'crates/mobile/**'
+      - 'Cargo.*'
+      - 'scripts/build-ios-simulator.sh'
+      - '.github/workflows/ios-build.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-latest
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the matching Rust target
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          case "$(uname -m)" in
+            arm64) rustup target add aarch64-apple-ios-sim ;;
+            x86_64) rustup target add x86_64-apple-ios ;;
+            *) exit 1 ;;
+          esac
+      - name: Link the simulator application
+        run: ./scripts/build-ios-simulator.sh "$RUNNER_TEMP/OchreReach.app"

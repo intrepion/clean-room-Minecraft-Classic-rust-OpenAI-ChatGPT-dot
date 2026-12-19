@@ -19,3 +19,20 @@ This compiles Swift against the actual C header and Rust library. It exercises
 the camera and mesh, rejects a truncated save, and compares the final save
 against the 600-tick native Rust replay. It is not an iOS app build, Metal test,
 simulator run, or device test. Those are the next milestones.
+
+## First Metal view
+
+On macOS with Xcode selected, add the simulator target matching the host
+(`rustup target add aarch64-apple-ios-sim` for Apple silicon, or
+`rustup target add x86_64-apple-ios` for Intel), then build locally:
+
+```sh
+./scripts/build-ios-simulator.sh /tmp/OchreReach.app
+```
+
+The output shows a static first-person view of the shared terrain. This slice
+uses MetalKit redraw-on-demand and uploads the terrain once. It compiles the
+small shader at launch for bring-up; move to a bundled Metal library before
+measuring production startup. Touch controls, persistence and a verified
+simulator rendering test are still needed. Hosted CI builds the simulator bundle
+but does not install it or publish it.
