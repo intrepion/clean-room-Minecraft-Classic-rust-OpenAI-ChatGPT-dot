@@ -35,6 +35,16 @@ creates a fresh disposable test key, not a distributable release signature.
 It verifies that the final signed APK contains both uncompressed native
 libraries and checks their ELF and APK alignment against the
 [Android 16 KiB guidance](https://developer.android.com/guide/practices/page-sizes).
-The initial activity only shows “Ochre Reach: engine ready” after creating a
-Rust world, ticking, and round-tripping its snapshot. Rendering, device
-controls, and a runtime test on a 16 KiB Android system are separate checks.
+The activity shows the shared Rust island using Android OpenGL ES 3. The static
+view uploads one terrain buffer per context and redraws on demand. Touch
+controls and a runtime test on a 16 KiB Android system are separate checks.
+
+On Linux with EGL/GLES development headers and Mesa, this exercises the exact
+Android shader sources and shared world mesh offscreen in both orientations:
+
+```sh
+./scripts/verify-android-terrain.sh
+```
+
+The host test checks for both sky and terrain pixels. It does not launch the
+APK or exercise Android surface callbacks.
