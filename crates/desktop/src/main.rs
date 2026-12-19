@@ -81,6 +81,36 @@ fn atomic_write(path: &Path, data: &[u8]) -> io::Result<()> {
     result
 }
 
+const RESIZE_SMOKE_SIZES: [(u32, u32); 2] = [(640, 400), (1024, 640)];
+
+#[derive(Default)]
+struct ResizeSmoke {
+    ready: bool,
+    rendered: usize,
+}
+
+impl ResizeSmoke {
+    fn frame(&mut self, window: (u32, u32), surface: (u32, u32)) {
+        if window != surface {
+            return;
+        }
+        if !self.ready {
+            self.ready = true;
+            println!("desktop resize smoke: ready");
+        } else if RESIZE_SMOKE_SIZES.get(self.rendered) == Some(&surface) {
+            self.rendered += 1;
+            println!(
+                "desktop resize smoke: presented {}x{}",
+                surface.0, surface.1
+            );
+        }
+    }
+
+    fn done(&self) -> bool {
+        self.rendered == RESIZE_SMOKE_SIZES.len()
+    }
+}
+
 struct App {
     game: Game,
     window: Option<Arc<Window>>,
@@ -98,6 +128,7 @@ struct App {
     #[cfg(feature = "gamepad")]
     controller: Option<gamepad::Controller>,
     smoke: bool,
+    resize_smoke: Option<ResizeSmoke>,
     frames: u32,
     smoke_deadline: Instant,
     error: Option<String>,
@@ -323,14 +354,19 @@ impl ApplicationHandler for App {
                     self.controller_ready() || (self.smoke && cfg!(feature = "gamepad"));
                 if let Some(g) = &mut self.gpu {
                     match g.draw(&w, &self.game, self.selected, self.paused, controller_ready) {
-                        Ok(true) => {
+                        Ok(Some(surface)) => {
                             self.frames += 1;
-                            if self.smoke {
+                            if let Some(check) = &mut self.resize_smoke {
+                                check.frame((size.width, size.height), surface);
+                                if check.done() {
+                                    e.exit();
+                                }
+                            } else if self.smoke {
                                 println!("desktop smoke: presented one frame");
                                 e.exit();
                             }
                         }
-                        Ok(false) => self.dirty = true,
+                        Ok(None) => self.dirty = true,
                         Err(err) => self.stop(e, err.to_string()),
                     }
                 }
@@ -350,7 +386,7 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, e: &ActiveEventLoop) {
         let now = Instant::now();
         if self.smoke && now >= self.smoke_deadline {
-            self.stop(e, "No graphics frame presented before smoke timeout");
+            self.stop(e, "Desktop smoke did not finish before its deadline");
             return;
         }
         if self.can_tick() {
@@ -446,12 +482,19 @@ fn startup_game(mut path: Option<PathBuf>) -> (Game, Option<PathBuf>) {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let smoke = std::env::args().any(|arg| arg == "--smoke");
+    let resize_smoke = std::env::args().any(|arg| arg == "--smoke-resize");
+    let smoke = resize_smoke || std::env::args().any(|arg| arg == "--smoke");
     let (game, path) = startup_game(if smoke { None } else { save_path() });
     let mut app = new_app(game, path, smoke);
+    if resize_smoke {
+        app.resize_smoke = Some(ResizeSmoke::default());
+    }
     EventLoop::new()?.run_app(&mut app)?;
     if let Some(e) = app.error {
         return Err(e.into());
+    }
+    if app.resize_smoke.is_some_and(|resize| !resize.done()) {
+        return Err("Desktop resize smoke exited before both sizes presented".into());
     }
     if smoke && app.frames == 0 {
         return Err("Desktop smoke exited without drawing".into());
@@ -484,6 +527,7 @@ fn new_app(game: Game, path: Option<PathBuf>, smoke: bool) -> App {
                 .ok()
         },
         smoke,
+        resize_smoke: None,
         frames: 0,
         smoke_deadline: now + Duration::from_secs(10),
         error: None,
@@ -588,6 +632,22 @@ mod tests {
         app.key(KeyCode::KeyW, ElementState::Pressed, false);
         app.controller_menu(now);
         assert!(app.paused && app.keys.is_empty());
+    }
+
+    #[test]
+    fn resize_smoke_requires_matching_surface_sizes_in_order() {
+        let mut smoke = ResizeSmoke::default();
+        let [small, large] = RESIZE_SMOKE_SIZES;
+        smoke.frame(large, large);
+        assert!(smoke.ready && !smoke.done());
+        smoke.frame(large, large);
+        smoke.frame(small, large);
+        assert_eq!(smoke.rendered, 0);
+        smoke.frame(small, small);
+        smoke.frame(small, small);
+        assert!(!smoke.done());
+        smoke.frame(large, large);
+        assert!(smoke.done());
     }
 
     #[test]

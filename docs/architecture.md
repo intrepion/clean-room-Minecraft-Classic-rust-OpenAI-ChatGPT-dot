@@ -103,3 +103,19 @@ Do not regenerate the reference just because a check fails.
 
 See [native Rust adapter coverage](adapter-coverage.md) for scoped line
 counts, exclusions, and repeatable local commands.
+
+### Isolated desktop resize check
+
+On Linux with the headless desktop smoke prerequisites and `jq`:
+
+```sh
+cargo build --locked --release -p ochre-desktop
+./scripts/smoke-desktop-linux.sh --resize target/release/ochre-desktop
+```
+
+The private compositor floats its test window at creation, finds that
+window by the launched process, and requests 640×400 then 1024×640.
+The application must present a wgpu surface matching the window at each
+size in order and exit cleanly, without creating a save. No keyboard,
+real desktop, or screenshots are used. This checks compositor resize and
+presentation via software GL, not visual clipping or a physical display.
