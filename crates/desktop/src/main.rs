@@ -86,6 +86,7 @@ struct App {
     path: Option<PathBuf>,
     keys: HashSet<KeyCode>,
     selected: usize,
+    paused: bool,
     captured: bool,
     focused: bool,
     occluded: bool,
@@ -100,7 +101,9 @@ struct App {
     error: Option<String>,
 }
 impl App {
-    fn release(&mut self) {
+    fn pause(&mut self) {
+        self.dirty |= !self.paused;
+        self.paused = true;
         self.captured = false;
         self.keys.clear();
         self.jump = false;
@@ -123,6 +126,71 @@ impl App {
             w.set_cursor_visible(false);
         }
     }
+    fn resume(&mut self) {
+        if !self.focused || self.occluded || !self.paused {
+            return;
+        }
+        self.paused = false;
+        self.next = Instant::now();
+        self.dirty = true;
+        self.capture();
+    }
+
+    fn focus(&mut self, focused: bool) {
+        self.focused = focused;
+        if !focused {
+            self.pause();
+        }
+    }
+
+    fn occlude(&mut self, occluded: bool) {
+        self.occluded = occluded;
+        if occluded {
+            self.pause();
+        } else {
+            self.dirty = true;
+        }
+    }
+
+    fn can_tick(&self) -> bool {
+        self.focused && !self.occluded && !self.paused
+    }
+
+    fn key(&mut self, key: KeyCode, state: ElementState, repeat: bool) {
+        if state == ElementState::Released {
+            self.keys.remove(&key);
+            return;
+        }
+        // A key held through pause must not become fresh movement on resume.
+        if repeat || !self.focused || self.occluded {
+            return;
+        }
+        match key {
+            KeyCode::Escape => self.pause(),
+            KeyCode::Enter if self.paused => self.resume(),
+            KeyCode::F5 => self.persist(),
+            _ if self.paused => (),
+            KeyCode::Space => self.jump = true,
+            KeyCode::Digit1
+            | KeyCode::Digit2
+            | KeyCode::Digit3
+            | KeyCode::Digit4
+            | KeyCode::Digit5 => {
+                self.selected = match key {
+                    KeyCode::Digit1 => 0,
+                    KeyCode::Digit2 => 1,
+                    KeyCode::Digit3 => 2,
+                    KeyCode::Digit4 => 3,
+                    _ => 4,
+                };
+                self.dirty = true;
+            }
+            _ => {
+                self.keys.insert(key);
+            }
+        }
+    }
+
     fn persist(&self) {
         if let Some(p) = &self.path
             && let Err(e) = atomic_write(p, &self.game.save())
@@ -167,59 +235,24 @@ impl ApplicationHandler for App {
                 }
                 e.exit();
             }
-            WindowEvent::Focused(active) => {
-                self.focused = active;
-                if !active {
-                    self.release();
-                }
-                self.next = Instant::now();
-            }
-            WindowEvent::Occluded(active) => {
-                self.occluded = active;
-                if active {
-                    self.release();
-                } else {
-                    self.dirty = true;
-                }
-                self.next = Instant::now();
-            }
+            WindowEvent::Focused(active) => self.focus(active),
+            WindowEvent::Occluded(active) => self.occlude(active),
             WindowEvent::Resized(p) => {
                 if let Some(g) = &mut self.gpu {
                     g.resize(p.width, p.height);
                 }
                 self.dirty = true;
             }
-            WindowEvent::KeyboardInput { event, .. } => {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => {
                 let PhysicalKey::Code(key) = event.physical_key else {
                     return;
                 };
-                if event.state == ElementState::Released {
-                    self.keys.remove(&key);
-                    return;
-                }
-                self.keys.insert(key);
-                if event.repeat {
-                    return;
-                }
-                match key {
-                    KeyCode::Escape => self.release(),
-                    KeyCode::F5 => self.persist(),
-                    KeyCode::Space => self.jump = true,
-                    KeyCode::Digit1
-                    | KeyCode::Digit2
-                    | KeyCode::Digit3
-                    | KeyCode::Digit4
-                    | KeyCode::Digit5 => {
-                        self.selected = match key {
-                            KeyCode::Digit1 => 0,
-                            KeyCode::Digit2 => 1,
-                            KeyCode::Digit3 => 2,
-                            KeyCode::Digit4 => 3,
-                            _ => 4,
-                        };
-                        self.dirty = true;
-                    }
-                    _ => {}
+                if !is_synthetic || event.state == ElementState::Released {
+                    self.key(key, event.state, event.repeat);
                 }
             }
             WindowEvent::MouseInput {
@@ -227,6 +260,15 @@ impl ApplicationHandler for App {
                 button,
                 ..
             } => {
+                if !self.focused || self.occluded {
+                    return;
+                }
+                if self.paused {
+                    if button == MouseButton::Left {
+                        self.resume();
+                    }
+                    return;
+                }
                 if !self.captured {
                     self.capture();
                     return;
@@ -244,7 +286,7 @@ impl ApplicationHandler for App {
                     return;
                 }
                 if let Some(g) = &mut self.gpu {
-                    match g.draw(&w, &self.game, self.selected) {
+                    match g.draw(&w, &self.game, self.selected, self.paused) {
                         Ok(true) => {
                             self.frames += 1;
                             if self.smoke {
@@ -262,7 +304,7 @@ impl ApplicationHandler for App {
     }
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, ev: DeviceEvent) {
         if self.captured
-            && self.focused
+            && self.can_tick()
             && let DeviceEvent::MouseMotion { delta: (x, y) } = ev
         {
             self.game.look(x.round() as i32, y.round() as i32);
@@ -275,7 +317,7 @@ impl ApplicationHandler for App {
             self.stop(e, "No graphics frame presented before smoke timeout");
             return;
         }
-        if (self.focused && !self.occluded) || self.smoke {
+        if self.can_tick() {
             if now.saturating_duration_since(self.next) > STEP * 5 {
                 self.next = now;
             }
@@ -319,6 +361,8 @@ impl ApplicationHandler for App {
                 self.next += STEP;
             }
             e.set_control_flow(ControlFlow::WaitUntil(self.next));
+        } else if self.smoke {
+            e.set_control_flow(ControlFlow::WaitUntil(self.smoke_deadline));
         } else {
             e.set_control_flow(ControlFlow::Wait);
         }
@@ -347,14 +391,27 @@ fn startup_game(mut path: Option<PathBuf>) -> (Game, Option<PathBuf>) {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let smoke = std::env::args().any(|arg| arg == "--smoke");
     let (game, path) = startup_game(if smoke { None } else { save_path() });
+    let mut app = new_app(game, path, smoke);
+    EventLoop::new()?.run_app(&mut app)?;
+    if let Some(e) = app.error {
+        return Err(e.into());
+    }
+    if smoke && app.frames == 0 {
+        return Err("Desktop smoke exited without drawing".into());
+    }
+    Ok(())
+}
+
+fn new_app(game: Game, path: Option<PathBuf>, smoke: bool) -> App {
     let now = Instant::now();
-    let mut app = App {
+    App {
         game,
         path,
         window: None,
         gpu: None,
         keys: HashSet::new(),
         selected: 0,
+        paused: true,
         captured: false,
         focused: false,
         occluded: false,
@@ -373,15 +430,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         frames: 0,
         smoke_deadline: now + Duration::from_secs(10),
         error: None,
-    };
-    EventLoop::new()?.run_app(&mut app)?;
-    if let Some(e) = app.error {
-        return Err(e.into());
     }
-    if smoke && app.frames == 0 {
-        return Err("Desktop smoke exited without drawing".into());
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -413,6 +462,59 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn pause_clears_input_and_rejects_held_keys_until_fresh_press() {
+        let mut app = new_app(Game::new(87), None, true);
+        let press = ElementState::Pressed;
+        app.focus(true);
+        assert!(!app.can_tick());
+        app.key(KeyCode::KeyW, press, false);
+        assert!(app.keys.is_empty());
+
+        app.key(KeyCode::Enter, press, false);
+        assert!(app.can_tick());
+        app.key(KeyCode::KeyW, press, false);
+        app.key(KeyCode::Space, press, false);
+        assert!(app.keys.contains(&KeyCode::KeyW) && app.jump);
+        app.dirty = false;
+
+        app.key(KeyCode::Escape, press, false);
+        assert!(!app.can_tick() && app.dirty);
+        assert!(app.keys.is_empty() && !app.jump);
+        app.key(KeyCode::Enter, press, true);
+        assert!(!app.can_tick());
+        app.key(KeyCode::Enter, press, false);
+        app.key(KeyCode::KeyW, press, true);
+        assert!(!app.keys.contains(&KeyCode::KeyW));
+        app.key(KeyCode::KeyW, press, false);
+        assert!(app.keys.contains(&KeyCode::KeyW));
+        app.key(KeyCode::KeyW, ElementState::Released, false);
+        assert!(app.keys.is_empty());
+    }
+
+    #[test]
+    fn focus_or_occlusion_requires_explicit_resume() {
+        let mut app = new_app(Game::new(87), None, true);
+        app.resume();
+        assert!(app.paused);
+        app.focus(true);
+        app.resume();
+        assert!(app.can_tick());
+
+        app.focus(false);
+        assert!(app.paused);
+        app.focus(true);
+        assert!(!app.can_tick());
+        app.resume();
+        app.occlude(true);
+        app.resume();
+        assert!(!app.can_tick());
+        app.occlude(false);
+        assert!(!app.can_tick() && app.dirty);
+        app.resume();
+        assert!(app.can_tick());
     }
 
     #[test]

@@ -179,6 +179,7 @@ impl Gpu {
         window: &Arc<Window>,
         game: &Game,
         selected: usize,
+        paused: bool,
     ) -> Result<bool, g::CreateSurfaceError> {
         let frame = match self.surface.get_current_texture() {
             g::CurrentSurfaceTexture::Success(f) | g::CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -260,7 +261,7 @@ impl Gpu {
             pass.set_vertex_buffer(0, self.vertices.slice(..));
             pass.draw(0..self.count, 0..1);
             pass.set_pipeline(&self.hud);
-            pass.draw(0..6, 0..12);
+            pass.draw(0..6, 0..if paused { 13 } else { 12 });
         }
         self.queue.submit(Some(encoder.finish()));
         window.pre_present_notify();

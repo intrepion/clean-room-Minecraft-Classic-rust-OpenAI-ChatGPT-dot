@@ -28,6 +28,8 @@ struct WorldVertex {
 struct HudVertex {
     @builtin(position) p: vec4f,
     @location(0) color: vec4f,
+    @location(1) panel: vec2f,
+    @location(2) @interpolate(flat) kind: u32,
 }
 @vertex fn hud_vs(@builtin(vertex_index) v:u32, @builtin(instance_index) i:u32) -> HudVertex {
     var size = vec2f(14, 2);
@@ -49,6 +51,32 @@ struct HudVertex {
     }
     let quad = array<vec2f,6>(vec2f(-.5,-.5),vec2f(.5,-.5),vec2f(.5,.5),
         vec2f(-.5,-.5),vec2f(.5,.5),vec2f(-.5,.5));
-    return HudVertex(vec4f((center+quad[v]*size)*2.0/cam.hud.xy,0,1),color);
+    if i == 12u {
+        let panel = quad[v] * vec2f(288, 92);
+        let ratio = min(1.0, min(cam.hud.x / 306.0, cam.hud.y / 112.0));
+        return HudVertex(vec4f(panel * ratio * 2.0 / cam.hud.xy, 0, 1), vec4f(0.04, 0.07, 0.07, 0.97), panel, 1u);
+    }
+    return HudVertex(vec4f((center+quad[v]*size)*2.0/cam.hud.xy,0,1),color,vec2f(0),0u);
 }
-@fragment fn hud_fs(h:HudVertex) -> @location(0) vec4f { return h.color; }
+// Original 5x5 lettering, packed top-left to bottom-right.
+fn letter(pixel: vec2i, glyph: u32) -> bool {
+    if any(pixel < vec2i(0)) || any(pixel >= vec2i(5)) { return false; }
+    let masks = array<u32,13>(0x0000000u, 0x0e8fe31u, 0x1e8c63eu, 0x1f87a1fu, 0x108421fu, 0x11cd671u, 0x0e8c62eu, 0x1e8fa10u, 0x1e8fa51u, 0x0f8383eu, 0x1f21084u, 0x118c62eu, 0x1151084u);
+    return ((masks[glyph] >> (24u-u32(pixel.x+5*pixel.y))) & 1u) != 0u;
+}
+
+@fragment fn hud_fs(h:HudVertex) -> @location(0) vec4f {
+    if h.kind == 0u { return h.color; }
+    let top = vec2i(floor((vec2f(h.panel.x, -h.panel.y)+vec2f(72,33))/4.0));
+    let bottom = vec2i(floor((vec2f(h.panel.x, -h.panel.y)+vec2f(78,-9))/2.0));
+    if top.x >= 0 && top.x < 36 {
+        let heading = array<u32,6>(7u, 1u, 11u, 9u, 3u, 2u);
+        if letter(vec2i(top.x%6,top.y),heading[u32(top.x/6)]) { return vec4f(1,0.83,0.58,1); }
+    }
+    if bottom.x >= 0 && bottom.x < 78 {
+        let hint = array<u32,13>(3u, 5u, 10u, 3u, 8u, 0u, 10u, 6u, 0u, 7u, 4u, 1u, 12u);
+        if letter(vec2i(bottom.x%6,bottom.y),hint[u32(bottom.x/6)]) { return vec4f(0.93,0.91,0.81,1); }
+    }
+    if abs(h.panel.x) > 142 || abs(h.panel.y) > 44 { return vec4f(0.65,0.38,0.18,1); }
+    return h.color;
+}
