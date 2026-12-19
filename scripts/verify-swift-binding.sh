@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Host-side conformance only; does not build or run an iOS app.
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+target="$(realpath "${CARGO_TARGET_DIR:-target}" 2>/dev/null || true)"
+if [[ -z $target || ! -d $target ]]; then
+  mkdir -p -- "${CARGO_TARGET_DIR:-target}"
+  target="$(cd -- "${CARGO_TARGET_DIR:-target}" && pwd -P)"
+fi
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+cargo build --locked --release -p ochre-mobile --lib
+cargo build --locked --release -p island-core --example replay
+extra=()
+if [[ $(uname -s) == Linux ]]; then
+  extra=(-ldl -lpthread -lm)
+fi
+swiftc -swift-version 6 -warnings-as-errors -O -module-cache-path "$work/modules" \
+  -I crates/mobile/include clients/ios/Sources/IslandSession.swift clients/ios/Tests/Replay.swift \
+  "$target/release/libochre_mobile.a" "${extra[@]}" -o "$work/replay-swift"
+"$work/replay-swift" >"$work/swift.save"
+"$target/release/examples/replay" --bytes >"$work/rust.save"
+cmp "$work/swift.save" "$work/rust.save"
+printf 'Swift replay matches all %s bytes of the native Rust snapshot.\n' "$(wc -c <"$work/rust.save")"
