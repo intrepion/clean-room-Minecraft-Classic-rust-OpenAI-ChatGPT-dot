@@ -54,7 +54,7 @@ struct HudVertex {
     if i == 12u {
         let panel = quad[v] * vec2f(288, 92);
         let ratio = min(1.0, min(cam.hud.x / 306.0, cam.hud.y / 112.0));
-        return HudVertex(vec4f(panel * ratio * 2.0 / cam.hud.xy, 0, 1), vec4f(0.04, 0.07, 0.07, 0.97), panel, 1u);
+        return HudVertex(vec4f(panel * ratio * 2.0 / cam.hud.xy, 0, 1), vec4f(0.04, 0.07, 0.07, 0.97), panel, select(1u,2u,cam.hud.w > 0.5));
     }
     return HudVertex(vec4f((center+quad[v]*size)*2.0/cam.hud.xy,0,1),color,vec2f(0),0u);
 }
@@ -68,14 +68,19 @@ fn letter(pixel: vec2i, glyph: u32) -> bool {
 @fragment fn hud_fs(h:HudVertex) -> @location(0) vec4f {
     if h.kind == 0u { return h.color; }
     let top = vec2i(floor((vec2f(h.panel.x, -h.panel.y)+vec2f(72,33))/4.0));
-    let bottom = vec2i(floor((vec2f(h.panel.x, -h.panel.y)+vec2f(78,-9))/2.0));
+    let pad = h.kind == 2u;
+    let bottom = vec2i(floor((vec2f(h.panel.x, -h.panel.y)+vec2f(select(78.0,84.0,pad),-9.0))/2.0));
     if top.x >= 0 && top.x < 36 {
         let heading = array<u32,6>(7u, 1u, 11u, 9u, 3u, 2u);
         if letter(vec2i(top.x%6,top.y),heading[u32(top.x/6)]) { return vec4f(1,0.83,0.58,1); }
     }
-    if bottom.x >= 0 && bottom.x < 78 {
-        let hint = array<u32,13>(3u, 5u, 10u, 3u, 8u, 0u, 10u, 6u, 0u, 7u, 4u, 1u, 12u);
-        if letter(vec2i(bottom.x%6,bottom.y),hint[u32(bottom.x/6)]) { return vec4f(0.93,0.91,0.81,1); }
+    if bottom.x >= 0 && bottom.x < select(78,84,pad) {
+        let keyboard = array<u32,14>(3u,5u,10u,3u,8u,0u,10u,6u,0u,7u,4u,1u,12u,0u);
+        let controller = array<u32,14>(3u,5u,10u,3u,8u,0u,6u,8u,0u,9u,10u,1u,8u,10u);
+        let index = u32(bottom.x/6);
+        if letter(vec2i(bottom.x%6,bottom.y),select(keyboard[index],controller[index],pad)) {
+            return vec4f(0.93,0.91,0.81,1);
+        }
     }
     if abs(h.panel.x) > 142 || abs(h.panel.y) > 44 { return vec4f(0.65,0.38,0.18,1); }
     return h.color;

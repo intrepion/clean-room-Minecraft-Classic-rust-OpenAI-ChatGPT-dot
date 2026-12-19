@@ -28,6 +28,8 @@ const BLOCKS: [Block; 5] = [
     Block::Timber,
     Block::Teal,
 ];
+#[cfg(feature = "gamepad")]
+const PAUSED_POLL: Duration = Duration::from_millis(32);
 const MAX_SAVE: u64 = 8 * 1024 * 1024;
 
 fn save_path() -> Option<PathBuf> {
@@ -126,14 +128,44 @@ impl App {
             w.set_cursor_visible(false);
         }
     }
-    fn resume(&mut self) {
+    fn resume_from(&mut self, now: Instant, capture_mouse: bool) {
         if !self.focused || self.occluded || !self.paused {
             return;
         }
         self.paused = false;
-        self.next = Instant::now();
+        #[cfg(feature = "gamepad")]
+        if let Some(controller) = &mut self.controller {
+            controller.interrupt();
+        }
+        self.next = now;
         self.dirty = true;
-        self.capture();
+        if capture_mouse {
+            self.capture();
+        }
+    }
+
+    fn resume(&mut self) {
+        self.resume_from(Instant::now(), true);
+    }
+
+    #[cfg(any(feature = "gamepad", test))]
+    fn controller_menu(&mut self, now: Instant) {
+        if self.paused {
+            self.resume_from(now, false);
+        } else {
+            self.pause();
+        }
+    }
+
+    fn controller_ready(&self) -> bool {
+        #[cfg(feature = "gamepad")]
+        {
+            self.controller.is_some()
+        }
+        #[cfg(not(feature = "gamepad"))]
+        {
+            false
+        }
     }
 
     fn focus(&mut self, focused: bool) {
@@ -285,8 +317,12 @@ impl ApplicationHandler for App {
                 if self.occluded || size.width == 0 || size.height == 0 {
                     return;
                 }
+                // The isolated smoke can also render the optional hint without
+                // opening a real controller device.
+                let controller_ready =
+                    self.controller_ready() || (self.smoke && cfg!(feature = "gamepad"));
                 if let Some(g) = &mut self.gpu {
-                    match g.draw(&w, &self.game, self.selected, self.paused) {
+                    match g.draw(&w, &self.game, self.selected, self.paused, controller_ready) {
                         Ok(true) => {
                             self.frames += 1;
                             if self.smoke {
@@ -321,7 +357,6 @@ impl ApplicationHandler for App {
             if now.saturating_duration_since(self.next) > STEP * 5 {
                 self.next = now;
             }
-            let pressed = |a, b| i32::from(self.keys.contains(&a) || self.keys.contains(&b));
             while now >= self.next {
                 let before = self.game.camera();
                 #[cfg(feature = "gamepad")]
@@ -329,6 +364,13 @@ impl ApplicationHandler for App {
                     .controller
                     .as_mut()
                     .map_or_else(gamepad::Input::default, gamepad::Controller::poll);
+                #[cfg(feature = "gamepad")]
+                if pad.toggle_pause {
+                    self.controller_menu(now);
+                    self.next = now + PAUSED_POLL;
+                    break;
+                }
+                let pressed = |a, b| i32::from(self.keys.contains(&a) || self.keys.contains(&b));
                 #[cfg(feature = "gamepad")]
                 let ([side, ahead], jump) = {
                     if pad.look != [0; 2] {
@@ -361,10 +403,25 @@ impl ApplicationHandler for App {
                 self.next += STEP;
             }
             e.set_control_flow(ControlFlow::WaitUntil(self.next));
-        } else if self.smoke {
-            e.set_control_flow(ControlFlow::WaitUntil(self.smoke_deadline));
         } else {
-            e.set_control_flow(ControlFlow::Wait);
+            e.set_control_flow(if self.smoke {
+                ControlFlow::WaitUntil(self.smoke_deadline)
+            } else {
+                ControlFlow::Wait
+            });
+            #[cfg(feature = "gamepad")]
+            if self.focused
+                && !self.occluded
+                && let Some(controller) = &mut self.controller
+            {
+                if now >= self.next {
+                    self.next = now + PAUSED_POLL;
+                    if controller.poll().toggle_pause {
+                        self.controller_menu(now);
+                    }
+                }
+                e.set_control_flow(ControlFlow::WaitUntil(self.next));
+            }
         }
         if self.dirty
             && !self.occluded
@@ -515,6 +572,22 @@ mod tests {
         assert!(!app.can_tick() && app.dirty);
         app.resume();
         assert!(app.can_tick());
+    }
+
+    #[test]
+    fn controller_menu_resumes_without_grabbing_mouse() {
+        let mut app = new_app(Game::new(87), None, true);
+        let now = Instant::now();
+        app.controller_menu(now);
+        assert!(app.paused);
+        app.focus(true);
+        app.controller_menu(now);
+        assert!(app.can_tick());
+        assert_eq!(app.next, now);
+        assert!(!app.captured);
+        app.key(KeyCode::KeyW, ElementState::Pressed, false);
+        app.controller_menu(now);
+        assert!(app.paused && app.keys.is_empty());
     }
 
     #[test]
