@@ -48,9 +48,12 @@ def verify(app):
         try:
             sim("boot", phone)
             sim("bootstatus", phone, "-b", timeout=165)
-            sim("status_bar", phone, "override", "--time", "9:41", check=False)
-            sim("install", phone, str(app))
-            sim("launch", phone, "com.intrepion.ochrereach")
+            # The sampler ignores the status area. Do not wait on the simulator
+            # status-bar service before testing our app.
+            print("Installing Ochre Reach", flush=True)
+            sim("install", phone, str(app), timeout=60)
+            print("Launching Ochre Reach", flush=True)
+            sim("launch", phone, "com.intrepion.ochrereach", timeout=60)
             png = str(root / "frame.png")
             for _ in range(8):
                 time.sleep(2)
