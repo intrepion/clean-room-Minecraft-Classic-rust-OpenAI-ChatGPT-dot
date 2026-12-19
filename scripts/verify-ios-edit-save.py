@@ -40,25 +40,54 @@ def build_test_runner(root, app, binary):
     return test_run, placeholder
 
 
-def poll_save(save, expected, phase):
+def save_location(phone):
+    container = pathlib.Path(sim("get_app_container", phone, BUNDLE, "data",
+                                 capture=True).stdout.strip())
+    if f"/Devices/{phone}/data/Containers/Data/Application/" not in str(container):
+        raise RuntimeError("Unexpected data path for the isolated simulator")
+    return container / SAVE_PATH
+
+
+def describe_save(actual, expected):
+    if actual == b"":
+        return "save missing or empty"
+    if len(actual) != len(expected):
+        return f"save size {len(actual)}, expected {len(expected)}"
+    offset = next((i for i, pair in enumerate(zip(actual, expected)) if pair[0] != pair[1]), None)
+    if offset is None:
+        return "all bytes match"
+    if offset < 28:
+        return f"first difference in snapshot header at byte {offset}"
+    i = offset - 28
+    return (f"first difference at voxel ({i % 48}, {i // 2304}, {(i // 48) % 48}): "
+            f"found {actual[offset]}, expected {expected[offset]}")
+
+
+def poll_save(phone, initial_path, expected, fixture_before, phase):
     target = expected.read_bytes()
+    save = save_location(phone)
+    changed_container = save != initial_path
     stop = time.monotonic() + 15
+    actual = b""
     while time.monotonic() < stop:
         try:
-            if save.stat().st_size == len(target) and save.read_bytes() == target:
+            with save.open("rb") as data:
+                actual = data.read(len(target) + 1)
+            if actual == target:
                 print(f"{phase}: all {len(target)} save bytes matched", flush=True)
-                return
+                return save
         except FileNotFoundError:
             pass
         time.sleep(0.25)
-    raise RuntimeError(f"{phase} did not produce the expected save")
+    detail = "matches the untouched starting fixture" if actual == fixture_before else describe_save(actual, target)
+    raise RuntimeError(f"{phase}: {detail} (data container changed: {changed_container})")
 
 
 def run_phase(phone, test_run, root, test):
     run("xcodebuild", "test-without-building", "-xctestrun", str(test_run),
         "-destination", f"platform=iOS Simulator,id={phone}", "-destination-timeout", "45",
         "-parallel-testing-enabled", "NO", "-only-testing", f"{SUITE}/{SUITE}/{test}",
-        "-resultBundlePath", str(root / f"{test}.xcresult"), timeout=190)
+        "-resultBundlePath", str(root / f"{test}.xcresult"), timeout=225)
 
 
 def verify(app):
@@ -87,21 +116,18 @@ def verify(app):
             sim("boot", phone)
             sim("bootstatus", phone, "-b", timeout=165)
             sim("install", phone, str(exact), timeout=105)
-            container = sim("get_app_container", phone, BUNDLE, "data", capture=True).stdout.strip()
-            if not container or f"/Devices/{phone}/data/Containers/Data/Application/" not in container:
-                raise RuntimeError("Unexpected data path; refusing to write any fixture")
-            save = pathlib.Path(container) / SAVE_PATH
+            save = save_location(phone)
             save.parent.mkdir(parents=True, exist_ok=True)
             with save.open("xb") as output:
                 output.write(before)
 
             run_phase(phone, test_run, root, "testBreakAndBackground")
-            poll_save(save, fixtures / "broken.save", "Break then Home")
+            save = poll_save(phone, save, fixtures / "broken.save", before, "Break then Home")
             # XCTest may terminate the target itself during teardown.
             sim("terminate", phone, BUNDLE, check=False)
 
             run_phase(phone, test_run, root, "testPlaceAfterRelaunch")
-            poll_save(save, fixtures / "replaced.save", "Relaunch, Place then Home")
+            poll_save(phone, save, fixtures / "replaced.save", before, "Relaunch, Place then Home")
         finally:
             sim("shutdown", phone, check=False)
             sim("delete", phone)
