@@ -65,3 +65,12 @@ wc -c target/release/ochre-desktop
 cargo tree --locked -p ochre-desktop --features gamepad --edges normal --prefix none \
   | sed 's/ (\*)$//' | sort -u
 ```
+
+### Browser block-edit cues
+
+On Omarchy ARM64 with Node 26.15.1 and Astro 7.5.2, the production entry
+script grew from 6,899 to 7,916 bytes (+1,017). Gzip `-n -9` grew from
+3,206 to 3,719 bytes (+513). These are static bundle sizes, not transfer
+timings. There are no new packages, audio assets, or WASM changes; two short
+buffers are synthesized on demand and reused. The 600-tick native/WASM
+world replay is unchanged.

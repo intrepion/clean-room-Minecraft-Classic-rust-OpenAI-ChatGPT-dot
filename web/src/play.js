@@ -1,3 +1,5 @@
+import { editAudio } from './edit-audio.js';
+
 const vertex = `#version 300 es
 layout(location=0) in vec3 p;
 layout(location=1) in vec3 c;
@@ -78,6 +80,9 @@ export async function boot(root) {
   for(const i of [0,1]) {gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,3,gl.FLOAT,false,24,i*12);}
   gl.clearColor(0.58,0.73,0.71,1);
   gl.enable(gl.DEPTH_TEST);
+  const audio=editAudio(), sound=q('#sound');
+  function toggleSound(){ sound.setAttribute('aria-pressed',String(audio.toggle())); }
+  sound.addEventListener('click',toggleSound);
   const coarse=matchMedia('(pointer: coarse)').matches;
   const keys=new Set();
   let active=false, block=1, previous=0, lag=0, count=0, seen=-1, scheduled=0, dirty=true, dx=0,dy=0, jump=false;
@@ -93,7 +98,7 @@ export async function boot(root) {
     for(const b of root.querySelectorAll('[data-block]')) b.setAttribute('aria-pressed',String(+b.dataset.block===value));
   }
   function edit(action){
-    if (active && api.game_edit(action,block)){ dirty=true; queue(); clearTimeout(saveTimer); saveTimer=setTimeout(save,450); }
+    if (active && api.game_edit(action,block)){ audio.play(action); dirty=true; queue(); clearTimeout(saveTimer); saveTimer=setTimeout(save,450); }
   }
   function queue(){if(!scheduled && !document.hidden)scheduled=requestAnimationFrame(frame);}
   const lastCamera=new Float32Array(6).fill(NaN);
@@ -132,11 +137,12 @@ export async function boot(root) {
   }
   document.addEventListener('pointerlockchange',()=>{ if(!coarse)setPlaying(document.pointerLockElement===canvas); });
   document.addEventListener('pointerlockerror',()=>msg('Mouse lock unavailable. Check your browser permissions.'));
-  q('#enter').addEventListener('click',()=>{ if(coarse)setPlaying(true);else { try {canvas.requestPointerLock()?.catch(()=>msg('Mouse lock unavailable.'));} catch {msg('Mouse lock unavailable.');} } });
+  q('#enter').addEventListener('click',()=>{ audio.unlock(); if(coarse)setPlaying(true);else { try {canvas.requestPointerLock()?.catch(()=>msg('Mouse lock unavailable.'));} catch {msg('Mouse lock unavailable.');} } });
   q('#save').addEventListener('click',save);
   for(const b of root.querySelectorAll('[data-block]'))b.addEventListener('click',()=>select(+b.dataset.block));
   window.addEventListener('keydown',e=>{
     if(!active)return;
+    if(e.code==='KeyM'&&!e.repeat){e.preventDefault();toggleSound();return;}
     if (/^Digit[1-5]$/.test(e.code)){select(+e.code.at(-1));return;}
     if(['KeyW','KeyA','KeyS','KeyD','Space'].includes(e.code)){
       e.preventDefault(); if(e.code==='Space'&&!e.repeat)jump=true;else keys.add(e.code);
