@@ -198,10 +198,25 @@ try {
     await retry(async()=>moved(await position(),spawn),'Landscape Forward did not move the player');
     const [yaw]=await savedPose([20]);
     await touch('touchStart',[forward,look]);
-    await touch('touchMove',[forward,{...look,x:look.x+64}]);
+    const dragged={...look,x:look.x+64};
+    await touch('touchMove',[forward,dragged]);
     await retry(async()=>(await savedPose([20]))[0]!==yaw,'Second finger did not turn the camera while Forward was held');
     const afterLook=await position();
     await retry(async()=>moved(await position(),afterLook),'Forward stopped while the look finger was down');
+    // A named touchEnd releases only that finger in Chromium's WebTouch path.
+    await touch('touchEnd',[dragged]);
+    const walkingOnly=await position();
+    await retry(async()=>moved(await position(),walkingOnly),'Lifting the look finger stopped Forward');
+    assert.equal((await savedPose([20]))[0],walkingOnly[2],'Camera kept turning after its finger lifted');
+
+    await touch('touchStart',[forward,look]);
+    await touch('touchEnd',[forward]);
+    const lookingOnly=await position();
+    await touch('touchMove',[dragged]);
+    await retry(async()=>(await savedPose([20]))[0]!==lookingOnly[2],'Lifting Forward stopped the look finger');
+    assert.equal(moved(await position(),lookingOnly),false,'Walking continued after lifting Forward');
+    await touch('touchStart',[forward,dragged]);
+    await retry(async()=>moved(await position(),lookingOnly),'Fresh Forward did not work while the look finger was down');
     await touch('touchCancel');
     const cancelled=await position();
     await wait(160);
@@ -213,7 +228,7 @@ try {
     await retry(()=>evaluate('innerWidth===740&&innerHeight===390'),'Larger landscape viewport did not resize');
     await assertFits('.touch button, .header-actions button, #palette button');
     assert.deepEqual(failures,[]);
-    console.log('Touch landscape check passed: Pause and resume worked, buttons fit, two fingers walked and turned together, and input recovered after touch cancellation.');
+    console.log('Touch landscape check passed: Pause and resume worked, buttons fit, two fingers walked and turned together, releasing either left the other working, and input recovered after touch cancellation.');
   }else if(background){
     const hidden=()=>evaluate('document.hidden');
     const touch=(type,touchPoints=[])=>send('Input.dispatchTouchEvent',{type,touchPoints});
