@@ -112,6 +112,22 @@ try {
       return originalGetContext.call(this,type,type==='webgl2'?{...options,preserveDrawingBuffer:true}:options);
     };
   `});
+  if(desktop) await send('Page.addScriptToEvaluateOnNewDocument',{source:`
+    const count = window.ochreTestFrames = {requests:0,callbacks:0,draws:0};
+    const request=window.requestAnimationFrame;
+    window.requestAnimationFrame=function(callback){
+      count.requests++;
+      return request.call(this,timestamp=>{
+        count.callbacks++;
+        callback(timestamp);
+      });
+    };
+    const draw=WebGL2RenderingContext.prototype.drawArrays;
+    WebGL2RenderingContext.prototype.drawArrays=function(...args){
+      if(this.canvas===document.querySelector('#game canvas'))count.draws++;
+      return draw.apply(this,args);
+    };
+  `});
   if(!desktop) await send('Emulation.setTouchEmulationEnabled',{enabled:true});
   await send('Emulation.setDeviceMetricsOverride',desktop
     ? {width:1000,height:680,deviceScaleFactor:1,mobile:false}
@@ -144,6 +160,8 @@ try {
     function moved(a,b){return a[0]!==b[0] || a[1]!==b[1];}
 
     assert.equal(await evaluate("matchMedia('(pointer: coarse)').matches"),false);
+    const frameCounts=()=>evaluate('window.ochreTestFrames');
+    await retry(async()=> (await frameCounts()).draws>0,'Opening panel did not render a terrain frame');
     const spawn=await position();
     await enter();
     await key('keyDown','KeyW');
@@ -156,13 +174,28 @@ try {
 
     await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:button.x+35,y:button.y});
     await retry(async()=> (await position())[2]!==released[2],'Mouse move did not change the camera yaw');
+    const beforeWalk=await frameCounts();
     await key('keyDown','KeyW');
-    await wait(150);
+    await retry(async()=> (await frameCounts()).draws>=beforeWalk.draws+3,
+      'Moving did not produce enough fresh draws for the idle comparison');
+    const moving=await frameCounts();
+    assert.ok(moving.requests>beforeWalk.requests && moving.callbacks>beforeWalk.callbacks,
+      'The frame probe did not observe the active animation loop');
     // Invoke the browser's real exit API; this does not test the physical Escape key.
     await evaluate('document.exitPointerLock()');
     await retry(async()=>!(await locked()) && !(await playing()),'Pointer release did not pause the game');
     const paused=await position();
-    await wait(150);
+    // Allow the last requested frame from the pause transition to finish.
+    await wait(200);
+    const steady=await frameCounts();
+    const activeTab=()=>evaluate("!document.hidden && document.hasFocus()");
+    assert.ok(await activeTab(),'Idle sample must keep the game visible and focused');
+    const idleSampleMs=1000;
+    await wait(idleSampleMs);
+    const idle=await frameCounts();
+    assert.ok(await activeTab(),'Game lost visibility or focus during idle sample');
+    const pauseDelta=Object.fromEntries(Object.keys(steady).map(key=>[key,idle[key]-steady[key]]));
+    assert.deepEqual(pauseDelta,{requests:0,callbacks:0,draws:0},'Paused browser scheduled or drew unnecessary frames');
     assert.deepEqual(await position(),paused,'Movement continued after pointer release');
     await enter();
     await wait(150);
@@ -173,6 +206,7 @@ try {
     await key('keyUp','KeyW');
     assert.deepEqual(failures,[]);
     console.log('Browser desktop controls passed: pointer lock, keyboard move/release, mouse look, pause and fresh input.');
+    console.log(`Visible paused browser (${idleSampleMs} ms): ${JSON.stringify(pauseDelta)}`);
   } else if(visual||printReference){
     // Sample before entering the island so physics have not advanced.
     const scene=await retry(()=>evaluate(`(${captureScene.toString()})()`),'Spawn view did not render');

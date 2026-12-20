@@ -252,3 +252,7 @@ The guard and restore panel increased the production entry script by 901
 bytes (+290 gzip `-n -9`) and the optimized browser WASM by 303 bytes
 (28,126 → 28,429). No save format or game-rule change. Validation runs
 only when selecting and confirming a file, never in the frame loop.
+
+### Browser rendering while paused
+
+Run `npm --prefix web run test:smoke -- --desktop-controls` against the local production preview. The Chromium probe counts page animation-frame requests, delivered callbacks, and game WebGL draws. It first requires movement to produce at least three draws, releases pointer lock, waits 200 ms for the transition, then samples the visible, focused, paused page for 1,000 ms. The stable-paused target is zero for all three counters. The check then resumes with fresh input. These counts do not measure browser-wide CPU/GPU use, compositor work, physical display FPS, or the cost of a hidden tab.
