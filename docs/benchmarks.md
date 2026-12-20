@@ -48,6 +48,34 @@ Record the source revision and Mesa/Sway versions alongside comparisons.
 This is a software startup baseline, not cold boot, an interactive frame-time
 benchmark, or a measure of GPU usage.
 
+## Linux desktop input-to-submit diagnostic
+
+This is a separate opt-in diagnostic build, **not** the uninstrumented
+release benchmark above. With the private Sway/Wayland test tools
+(Python 3, C compiler, pkg-config, Mesa software GL, and Wayland
+client/xkbcommon development files):
+
+```sh
+CARGO_TARGET_DIR=target/input-timing cargo build --locked --release -p ochre-desktop --features input-timing
+./scripts/smoke-desktop-linux.sh --input-timing target/input-timing/release/ochre-desktop
+```
+
+In each new game process, the private virtual keyboard alternates W/S
+at fixed-seed intervals, with one press in flight. Timing starts when
+the app accepts the fresh press and ends after wgpu submits and
+schedules the first redraw reflecting horizontal movement. Saves,
+first-frame startup, keyboard delivery time, and harness polling
+are not timed. The JSON reports the surface size, five discarded
+warm-up presses, 24 measured intervals, misses, and p50/nearest-rank
+p95. An unmatched press stops the run rather than matching it to a
+later frame; an incomplete run does not report percentiles.
+
+On Omarchy ARM64 with a 1000×680 software GL surface, three runs
+had p50 12.4–15.2 ms and p95 21.0–24.0 ms, with no misses. This is
+application input to redraw submission, not GPU completion, physical
+display latency, or a performance gate. No screen or user inputs are
+sampled.
+
 ### Optional desktop controller size
 
 Omarchy ARM64, Rust 1.100.1, release profile (thin LTO and stripped symbols).

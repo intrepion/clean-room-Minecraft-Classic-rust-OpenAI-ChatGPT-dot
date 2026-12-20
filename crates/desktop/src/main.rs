@@ -1,6 +1,8 @@
 #[cfg(any(feature = "gamepad", test))]
 mod gamepad;
 mod gpu;
+#[cfg(any(feature = "input-timing", test))]
+mod input_timing;
 
 use gpu::Gpu;
 use island_core::{Block, Edit, Game};
@@ -117,6 +119,8 @@ struct Launch {
     backup: Option<PathBuf>,
     smoke: bool,
     resize_smoke: bool,
+    #[cfg(feature = "input-timing")]
+    input_timing: bool,
 }
 
 impl Launch {
@@ -129,6 +133,11 @@ impl Launch {
                 Some("--smoke-resize") if !result.smoke => {
                     result.smoke = true;
                     result.resize_smoke = true;
+                }
+                #[cfg(feature = "input-timing")]
+                Some("--input-timing") if !result.smoke => {
+                    result.smoke = true;
+                    result.input_timing = true;
                 }
                 Some("--preview-backup") if result.backup.is_none() => {
                     let path = args.next().ok_or("--preview-backup needs a file path")?;
@@ -187,6 +196,8 @@ struct App {
     controller: Option<gamepad::Controller>,
     smoke: bool,
     resize_smoke: Option<ResizeSmoke>,
+    #[cfg(feature = "input-timing")]
+    input_timing: Option<input_timing::Probe>,
     backup_preview: bool,
     frames: u32,
     smoke_deadline: Instant,
@@ -198,6 +209,10 @@ impl App {
         self.paused = true;
         self.captured = false;
         self.keys.clear();
+        #[cfg(feature = "input-timing")]
+        if let Some(check) = &mut self.input_timing {
+            check.clear();
+        }
         self.jump = false;
         #[cfg(feature = "gamepad")]
         if let Some(controller) = &mut self.controller {
@@ -308,7 +323,14 @@ impl App {
                 self.dirty = true;
             }
             _ => {
-                self.keys.insert(key);
+                let _fresh = self.keys.insert(key);
+                #[cfg(feature = "input-timing")]
+                if _fresh
+                    && matches!(key, KeyCode::KeyW | KeyCode::KeyS)
+                    && let Some(check) = &mut self.input_timing
+                {
+                    check.accept(Instant::now());
+                }
             }
         }
     }
@@ -419,6 +441,22 @@ impl ApplicationHandler for App {
                     match g.draw(&w, &self.game, self.selected, self.paused, controller_ready) {
                         Ok(Some(surface)) => {
                             self.frames += 1;
+                            #[cfg(feature = "input-timing")]
+                            if let Some(check) = &mut self.input_timing {
+                                if self.frames == 1 {
+                                    println!(
+                                        "desktop input timing: ready {}x{}",
+                                        surface.0, surface.1
+                                    );
+                                }
+                                if let Some(elapsed) = check.submitted(Instant::now()) {
+                                    println!(
+                                        "desktop input timing: sample_ns {}",
+                                        elapsed.as_nanos()
+                                    );
+                                }
+                                return;
+                            }
                             if let Some(check) = &mut self.resize_smoke {
                                 check.frame((size.width, size.height), surface);
                                 if check.done() {
@@ -498,7 +536,15 @@ impl ApplicationHandler for App {
                     1 => self.dirty |= self.game.edit(Edit::Place(BLOCKS[self.selected])),
                     _ => {}
                 }
-                self.dirty |= before != self.game.camera();
+                let after = self.game.camera();
+                #[cfg(feature = "input-timing")]
+                if (before[0] != after[0] || before[2] != after[2])
+                    && (self.keys.contains(&KeyCode::KeyW) || self.keys.contains(&KeyCode::KeyS))
+                    && let Some(check) = &mut self.input_timing
+                {
+                    check.moved();
+                }
+                self.dirty |= before != after;
                 self.next += STEP;
             }
             e.set_control_flow(ControlFlow::WaitUntil(self.next));
@@ -555,6 +601,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if launch.resize_smoke {
         app.resize_smoke = Some(ResizeSmoke::default());
     }
+    #[cfg(feature = "input-timing")]
+    if launch.input_timing {
+        app.input_timing = Some(input_timing::Probe::default());
+        app.smoke_deadline = Instant::now() + Duration::from_secs(20);
+    }
     EventLoop::new()?.run_app(&mut app)?;
     if let Some(e) = app.error {
         return Err(e.into());
@@ -594,6 +645,8 @@ fn new_app(game: Game, path: Option<PathBuf>, smoke: bool) -> App {
         },
         smoke,
         resize_smoke: None,
+        #[cfg(feature = "input-timing")]
+        input_timing: None,
         backup_preview: false,
         frames: 0,
         smoke_deadline: now + Duration::from_secs(10),
