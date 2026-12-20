@@ -8,3 +8,5 @@ header,footer{position:absolute;left:0;right:0;display:flex;align-items:center;j
 @media(max-width:420px){.header-actions button{padding:.55rem;font-size:.8rem}}
 
 @media(max-width:360px){.brand small,.brand .mark{display:none}.header-actions{gap:.25rem}}
+
+#restore{margin-top:.35rem}#restore-dialog{max-width:min(calc(100% - 2rem),28rem);border:1px solid #f6e0a570;border-radius:1rem;background:#122d2a;color:inherit;padding:1rem}#restore-dialog::backdrop{background:#10201bc0}#restore-dialog h2{margin:.15rem 0;color:#f2d395}#restore-dialog form{display:flex;flex-wrap:wrap;justify-content:end;gap:.4rem}

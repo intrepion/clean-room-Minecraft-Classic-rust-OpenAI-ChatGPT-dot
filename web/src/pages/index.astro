@@ -28,8 +28,18 @@ const wasm = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/game.wasm`;
       <h1>Ochre Reach</h1>
       <p>Follow the wind across an island of ochre cliffs and teal shallows. Take it apart. Make it yours.</p>
       <button id="enter" type="button" disabled>Enter the island</button>
+      <button id="restore" type="button" disabled>Restore backup</button>
+      <input id="restore-file" type="file" accept=".ocr,.save,application/octet-stream" hidden />
       <p class="controls">WASD to move · Mouse to look · Space to jump<br />Left click to break · Right click to place</p>
     </section>
+    <dialog id="restore-dialog" aria-labelledby="restore-title">
+      <h2 id="restore-title">Replace this island?</h2>
+      <p>This backup replaces the world in this browser. Download a backup of your current island first if you want to keep it.</p>
+      <form method="dialog">
+        <button id="restore-cancel" type="submit" autofocus>Cancel</button>
+        <button id="restore-confirm" type="button">Replace world</button>
+      </form>
+    </dialog>
     <section class="touch" aria-label="Touch controls">
       <div class="arrows"><button data-key="KeyW" aria-label="Forward">↑</button><br/><button data-key="KeyA" aria-label="Left">←</button><button data-key="KeyS" aria-label="Backward">↓</button><button data-key="KeyD" aria-label="Right">→</button></div>
       <div class="actions"><button data-key="Space">Jump</button><button data-edit="0">Break</button><button data-edit="1">Place</button></div>

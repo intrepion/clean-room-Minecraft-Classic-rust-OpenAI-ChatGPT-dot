@@ -1,6 +1,6 @@
 // Against `npm run preview -- --port 4321` after building the game and site.
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
@@ -233,11 +233,55 @@ try {
     assert.equal(backup.toString('ascii',0,4),'OCR1');
     assert.deepEqual(backup,Buffer.from(liveSave,'base64'));
     assert.equal(await evaluate("localStorage.getItem('ochre-reach:world:v1')"),startingSave);
+    // Reopen the pause screen with the old local save, then restore while offline.
+    await evaluate('window.__ochreBeforeReload = true');
+    await send('Page.reload');
+    await retry(()=>evaluate("!window.__ochreBeforeReload && document.querySelector('#restore')?.disabled===false"),'Restore screen did not load offline');
+    const saved=()=>evaluate("localStorage.getItem('ochre-reach:world:v1')");
+    assert.equal(await saved(),startingSave);
+    const chooseBackup=async name=>{
+      const {root:{nodeId}}=await send('DOM.getDocument');
+      const input=await send('DOM.querySelector',{nodeId,selector:'#restore-file'});
+      await send('DOM.setFileInputFiles',{nodeId:input.nodeId,files:[join(downloads,name)]});
+    };
+    const corrupt=Buffer.from(backup);
+    corrupt[28]=255;
+    await writeFile(join(downloads,'corrupt.ocr'),corrupt);
+    await chooseBackup('corrupt.ocr');
+    await retry(()=>evaluate("document.querySelector('#status').textContent.includes('Not a valid world backup')"),'Corrupt backup was not rejected');
+    assert.equal(await saved(),startingSave);
+    const confirmOpen=()=>evaluate("document.querySelector('#restore-dialog').open");
+    assert.equal(await confirmOpen(),false);
+    await chooseBackup('ochre-reach.ocr');
+    await retry(confirmOpen,'Valid backup did not ask for confirmation');
+    await tap('#restore-cancel');
+    assert.equal(await saved(),startingSave);
+    assert.equal(await confirmOpen(),false);
+
+    await chooseBackup('ochre-reach.ocr');
+    await retry(confirmOpen,'Restore confirmation did not reopen');
+    await evaluate("window.ochreSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(){throw new Error('test storage denial')}");
+    await tap('#restore-confirm');
+    assert.equal(await saved(),startingSave);
+    assert.match(await evaluate("document.querySelector('#status').textContent"),/not changed/);
+    await evaluate("Storage.prototype.setItem=window.ochreSetItem;document.querySelector('#save').click()");
+    assert.equal(await saved(),startingSave, 'Storage denial must preserve the live world too');
+
+    await chooseBackup('ochre-reach.ocr');
+    await retry(confirmOpen,'Restore confirmation did not reopen');
+    await tap('#restore-confirm');
+    assert.equal(await saved(),liveSave);
+    assert.equal(await confirmOpen(),false);
+    await evaluate('window.__ochreBeforeReload = true');
+    await send('Page.reload');
+    await retry(()=>evaluate("!window.__ochreBeforeReload && document.querySelector('#save')?.disabled===false"),'Restored backup did not reload offline');
+    await evaluate("document.querySelector('#save').click()");
+    assert.equal(await saved(),liveSave);
     await send('Emulation.setDeviceMetricsOverride',{width:320,height:740,deviceScaleFactor:1,mobile:true});
     await retry(()=>evaluate("innerWidth===320"),'Narrow view did not resize');
     assert.ok(await evaluate("document.querySelector('#backup').getBoundingClientRect().right <= innerWidth"));
     assert.deepEqual(failures,[]);
-    console.log('Browser smoke passed: WASM boot, WebGL 2, touch entry, visible terrain, block edit, saves, online/offline reload, edit audio scheduling, and exact offline backup.');
+    console.log('Browser smoke passed: WASM boot, WebGL 2, touch entry, visible terrain, block edit, saves, online/offline reload, edit audio scheduling, and exact offline backup and guarded restore.');
   }
   }
 } finally {
