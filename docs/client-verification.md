@@ -42,3 +42,11 @@ and samples a 32×32 crop in memory from the disposable Sway output only.
 It verifies the ring on breakable terrain and its absence while paused
 and while aiming at the sky. The same input check verifies the exact
 edited voxel. This is not a physical display or cross-platform visual test.
+
+Run `scripts/smoke-desktop-linux.sh --mouse-sensitivity target/release/ochre-desktop`
+to check the pause setting. It launches the ordinary release app with a
+temporary data folder and private compositor. It checks the rendered Normal,
+Fast, and Slow labels during F6 cycling, reopens the game to confirm Fast
+displays before sending any input, and compares the world save byte-for-byte.
+Only the small label crop is read in memory. This is not a physical-device
+or mouse-motion test.
