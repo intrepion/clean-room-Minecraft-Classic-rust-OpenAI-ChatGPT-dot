@@ -1,0 +1,89 @@
+"""Exercise native backup commands against the browser-parity replay."""
+import argparse
+from hashlib import sha256
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+# Same 600-tick snapshot verified byte-for-byte by verify-replay.mjs.
+FIXTURE_SHA256 = "1e2e8a88f00f297f9877395e73e07ea7f4180c97569364a6dd15d533c75df101"
+
+
+def verify(game, replay):
+    with TemporaryDirectory(prefix="ochre-backup-") as work:
+        root = Path(work)
+        save_home = root / "profile with spaces"
+        env = {**os.environ, **dict.fromkeys(("HOME", "LOCALAPPDATA", "XDG_DATA_HOME"), str(save_home))}
+        if sys.platform == "darwin":
+            save_home /= "Library/Application Support"
+        slot = save_home / "Ochre Reach/island.save"
+        fixture, invalid, output = (root / name for name in ("replay world.ocr", "truncated.ocr", "export world.ocr"))
+
+        def run(exe, *args, expect_success=True):
+            result = subprocess.run(
+                [str(exe), *map(str, args)], cwd=root, env=env,
+                stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
+            )
+            if (result.returncode == 0) != expect_success:
+                message = (result.stdout + result.stderr).decode(errors="replace").strip()
+                raise RuntimeError(f"{exe.name} {args[0]}: unexpected status {result.returncode}: {message}")
+            return result.stdout
+
+        expected = run(replay, "--bytes")
+        if sha256(expected).hexdigest() != FIXTURE_SHA256:
+            raise RuntimeError("Native replay does not match the verified browser snapshot")
+        fixture.write_bytes(expected)
+        invalid.write_bytes(expected[:-1])
+
+        run(game, "--restore-backup", invalid, expect_success=False)
+        if slot.exists():
+            raise RuntimeError("Invalid restore created a world save")
+        run(game, "--restore-backup", fixture)
+        # A different, otherwise valid yaw exposes accidental overwrite even
+        # if an implementation returns a failure after replacing the old slot.
+        replacement = root / "replacement.ocr"
+        rotated = bytearray(expected)
+        yaw, = struct.unpack_from("<i", rotated, 20)
+        struct.pack_into("<i", rotated, 20, (yaw + 1) % 4096)
+        replacement.write_bytes(rotated)
+        run(game, "--restore-backup", replacement, expect_success=False)
+        run(game, "--export-backup", output)
+        if slot.read_bytes() != expected or output.read_bytes() != expected or fixture.read_bytes() != expected:
+            raise RuntimeError("Restore/export changed the exact replay snapshot")
+
+        sentinel = b"do not replace this export"
+        output.write_bytes(sentinel)
+        run(game, "--export-backup", output, expect_success=False)
+        if output.read_bytes() != sentinel or slot.read_bytes() != expected:
+            raise RuntimeError("Export collision changed an existing file")
+        return len(expected)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("game", type=Path)
+    parser.add_argument("replay", type=Path)
+    args = parser.parse_args()
+    try:
+        size = verify(args.game.resolve(strict=True), args.replay.resolve(strict=True))
+        message = (
+            f"PASS: restored and exported all {size:,} bytes of the browser-parity snapshot; "
+            "invalid restore and existing destinations rejected."
+        )
+        code = 0
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as e:
+        print(e)
+        message = "NOT VERIFIED: native desktop backup parity. See the job log."
+        code = 1
+    print(message)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with Path(summary).open("a", encoding="utf-8") as out:
+            print(f"### Native desktop backup parity\n\n{message}\n", file=out)
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

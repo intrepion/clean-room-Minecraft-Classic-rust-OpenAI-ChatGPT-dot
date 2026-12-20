@@ -41,6 +41,16 @@ jobs:
           cargo +1.100.1 test --locked -p ochre-desktop --features gamepad
       - run: cargo +1.100.1 build --locked --release -p ochre-desktop
       - run: cargo +1.100.1 run --locked --release -p island-core --example replay
+      - name: Report native desktop backup parity
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python scripts/desktop-backup-parity.py target/release/ochre-desktop.exe target/release/examples/replay.exe
+          else
+            python3 scripts/desktop-backup-parity.py target/release/ochre-desktop target/release/examples/replay
+          fi
       - name: Report hosted desktop first frame
         if: runner.os == 'Windows' || runner.os == 'macOS'
         continue-on-error: true
