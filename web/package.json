@@ -1,1 +1,1 @@
-{"name":"ochre-reach-web","private":true,"type":"module","scripts":{"dev":"astro dev","build":"astro build","preview":"astro preview","test:smoke":"node tests/browser-smoke.mjs"},"dependencies":{"astro":"7.5.2"}}
+{"name":"ochre-reach-web","private":true,"type":"module","scripts":{"dev":"astro dev","build":"astro build","preview":"astro preview","test:smoke":"node tests/browser-smoke.mjs"},"dependencies":{"astro":"7.5.2"},"overrides":{"svgo":{"css-select":"7.0.0","css-what":"8.1.0"}}}
