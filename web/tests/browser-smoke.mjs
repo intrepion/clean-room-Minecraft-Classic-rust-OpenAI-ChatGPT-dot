@@ -275,6 +275,20 @@ try {
       await retry(async()=>await locked() && await playing(),'Mouse click did not capture pointer and start play');
     }
 
+    async function menuKey(key,windowsVirtualKeyCode){
+      for(const type of ['keyDown','keyUp'])
+        await send('Input.dispatchKeyEvent',{type,code:key,key,windowsVirtualKeyCode,
+          ...(type==='keyDown' && key==='Enter' ? {text:'\r',unmodifiedText:'\r'} : {})});
+    }
+    const focused=()=>evaluate('document.activeElement?.id');
+    async function tabTo(id){
+      for(let i=0;i<16;i++){
+        if(await focused()===id)return;
+        await menuKey('Tab',9);
+      }
+      assert.equal(await focused(),id,`Tab did not reach ${id}`);
+    }
+
     assert.equal(await evaluate("matchMedia('(pointer: coarse)').matches"),false);
     assert.equal(await evaluate("document.querySelector('#touch-pause')?.getBoundingClientRect().width"),0);
     const frameCounts=()=>evaluate('window.ochreTestFrames');
@@ -321,6 +335,48 @@ try {
     await key('keyDown','KeyW');
     await retry(async()=>moved(await position(),paused),'Fresh W did not move after recapturing mouse');
     await key('keyUp','KeyW');
+    await evaluate('document.exitPointerLock()');
+    await retry(async()=>!(await locked()) && !(await playing()),'Pointer release did not reopen the menu');
+    const saved=()=>evaluate("localStorage.getItem('ochre-reach:world:v1')");
+    await tabTo('save');
+    await evaluate(`document.querySelector('#save').addEventListener('click',e=>{
+      window.keyboardSaved=e.isTrusted && e.detail===0;
+    },{once:true})`);
+    await menuKey('Enter',13);
+    await retry(()=>evaluate('window.keyboardSaved===true'),'Keyboard Save did not activate');
+    const original=await saved();
+    assert.ok(original,'Keyboard save did not leave a snapshot');
+    const replacement=Buffer.from(original,'base64');
+    replacement.writeInt32LE((replacement.readInt32LE(20)+1)%4096,20);
+    downloads=await mkdtemp(join(tmpdir(),'ochre-keyboard-restore-'));
+    const fixture=join(downloads,'replacement.ocr');
+    await writeFile(fixture,replacement);
+
+    const dialogOpen=()=>evaluate("document.querySelector('#restore-dialog').open");
+    await send('Page.setInterceptFileChooserDialog',{enabled:true});
+    async function openRestore(){
+      await tabTo('restore');
+      chooserNode=undefined;
+      await menuKey('Enter',13);
+      const backendNodeId=await retry(()=>chooserNode,'Keyboard Restore did not open a file chooser');
+      await send('DOM.setFileInputFiles',{backendNodeId,files:[fixture]});
+      await retry(dialogOpen,'Valid keyboard Restore did not open confirmation');
+      assert.equal(await focused(),'restore-cancel','Confirmation must initially focus the safe action');
+    }
+    await openRestore();
+    await menuKey('Enter',13);
+    await retry(async()=>!(await dialogOpen()),'Enter did not cancel restore');
+    assert.equal(await saved(),original,'Cancel changed the saved world');
+    assert.equal(await focused(),'restore','Cancel did not return focus to Restore');
+
+    await openRestore();
+    await menuKey('Tab',9);
+    assert.equal(await focused(),'restore-confirm','Tab did not reach Replace world');
+    await menuKey('Enter',13);
+    await retry(async()=>!(await dialogOpen()),'Enter did not close the confirmed restore');
+    assert.equal(await saved(),replacement.toString('base64'),'Keyboard Replace did not commit the exact backup');
+    console.log('Browser keyboard menu passed: Tab reached Restore, Cancel preserved the save and returned focus, and Replace restored exact bytes.');
+
     assert.deepEqual(failures,[]);
     console.log('Browser desktop controls passed: pointer lock, keyboard move/release, mouse look, pause and fresh input.');
     console.log(`Visible paused browser (${idleSampleMs} ms): ${JSON.stringify(pauseDelta)}`);
