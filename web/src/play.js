@@ -199,7 +199,7 @@ export async function boot(root) {
     }
     if(active)queue();
   }
-  const enter=q('#enter');
+  const enter=q('#enter'), confirmation=q('#restore-dialog');
   q('#touch-pause').addEventListener('click',()=>{
     if(!coarse||!active)return;
     setPlaying(false);
@@ -237,15 +237,21 @@ export async function boot(root) {
     msg('Graphics restored. Enter the island to continue.');
     queue();
   });
-  document.addEventListener('pointerlockchange',()=>{ if(!coarse)setPlaying(document.pointerLockElement===canvas); });
+  document.addEventListener('pointerlockchange',()=>{
+    if(coarse)return;
+    const locked=document.pointerLockElement===canvas;
+    if(locked&&confirmation.open)document.exitPointerLock();
+    setPlaying(locked&&!confirmation.open);
+  });
   document.addEventListener('pointerlockerror',()=>msg('Mouse lock unavailable. Check your browser permissions.'));
   function resumeTouch(){
-    if (active||enter.disabled) return;
+    if (active||enter.disabled||confirmation.open) return;
     recoveringTouch=false;resumePress=null;
     audio.unlock();
     setPlaying(true);
   }
   enter.addEventListener('click',()=>{
+    if(confirmation.open)return;
     if(coarse){resumeTouch();return;}
     audio.unlock();
     try {canvas.requestPointerLock()?.catch(()=>msg('Mouse lock unavailable.'));} catch {msg('Mouse lock unavailable.');}
@@ -271,7 +277,7 @@ export async function boot(root) {
     resumePress=null;
     if(tapped) resumeTouch();
   });
-  const picker=q('#restore-file'), confirmation=q('#restore-dialog');
+  const picker=q('#restore-file');
   let restoreBytes=null, restoreRequest=0;
   q('#restore').addEventListener('click',()=>picker.click());
   picker.addEventListener('change',async()=>{
@@ -284,6 +290,9 @@ export async function boot(root) {
       if(request!==restoreRequest) return;
       if(!stage(bytes)||!api.check_save(bytes.length)) throw new Error('invalid');
       restoreBytes=bytes;
+      // The file read can finish after the player has reentered the island.
+      setPlaying(false);
+      if(document.pointerLockElement===canvas)document.exitPointerLock();
       confirmation.showModal();
     } catch {
       if(request===restoreRequest) msg('Not a valid world backup. Your world was not changed.');
