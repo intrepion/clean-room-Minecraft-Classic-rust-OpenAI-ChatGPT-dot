@@ -40,7 +40,9 @@ view uploads one terrain buffer per context and redraws on demand. Drag on
 the left to walk and drag on the right to look. Movement runs at 60 fixed
 ticks per second with bounded catch-up, stops on touch release, and clears
 on focus loss or pause. Jump starts a jump on the next simulation tick. Aim
-with the crosshair, then use Break or Place (ochre). Successful edits refresh
+with the crosshair, then use Break or Place (ochre). A ring and the Break
+button’s accessibility state mark a breakable block in reach. The target
+updates after edits even if you do not move. Successful edits refresh
 the terrain buffer; camera movement does not. A runtime test on a 16 KiB
 Android system is separate. If you leave the app after moving or editing,
 it atomically replaces the local save in private app storage. It restores that

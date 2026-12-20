@@ -18,6 +18,8 @@ internal class IslandSession private constructor(private var handle: Long) : Clo
 
     fun edit(edit: Edit): Boolean = Native.edit(liveHandle(), edit.code)
 
+    fun hasBreakTarget(): Boolean = Native.hasBreakTarget(liveHandle())
+
     /** Writes position xyz then view direction xyz into a reusable array. */
     fun camera(out: FloatArray) {
         require(out.size == 6) { "The camera needs six floats" }
@@ -82,6 +84,7 @@ private object Native {
     external fun tick(handle: Long, lateral: Int, forward: Int, jump: Boolean)
     external fun look(handle: Long, dx: Int, dy: Int)
     external fun edit(handle: Long, code: Int): Boolean
+    external fun hasBreakTarget(handle: Long): Boolean
     external fun camera(handle: Long, out: FloatArray)
     external fun meshFloatCount(handle: Long): Int
     external fun copyMesh(handle: Long, out: ByteBuffer): Boolean

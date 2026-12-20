@@ -21,6 +21,9 @@ class MainActivity : Activity() {
     private lateinit var surface: GLSurfaceView
     private lateinit var renderer: TerrainRenderer
     private lateinit var storage: IslandStorage
+    private lateinit var aimRing: View
+    private lateinit var breakButton: Button
+    private var displayedTarget: Boolean? = null
     private val island get() = storage.island
     private var dirty = false
     private var showSaveFailure = false
@@ -64,6 +67,13 @@ class MainActivity : Activity() {
         val root = FrameLayout(this)
         root.isMotionEventSplittingEnabled = true
         root.addView(surface, FrameLayout.LayoutParams(fill, fill))
+        val ringSize = (26 * resources.displayMetrics.density).toInt()
+        aimRing = View(this).apply {
+            setBackgroundResource(R.drawable.target_ring)
+            visibility = View.INVISIBLE
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        root.addView(aimRing, FrameLayout.LayoutParams(ringSize, ringSize, Gravity.CENTER))
         val marker = TextView(this).apply {
             text = getString(R.string.crosshair)
             textSize = 22f
@@ -76,14 +86,16 @@ class MainActivity : Activity() {
         root.addView(marker, FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER))
 
         val tray = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun addButton(label: Int, action: () -> Unit) {
-            tray.addView(Button(this).apply {
+        fun addButton(label: Int, action: () -> Unit): Button {
+            val button = Button(this).apply {
                 setText(label)
                 setOnClickListener { if (active && hasWindowFocus()) action() }
-            }, LinearLayout.LayoutParams(wrap, wrap))
+            }
+            tray.addView(button, LinearLayout.LayoutParams(wrap, wrap))
+            return button
         }
         addButton(R.string.jump) { input.jump(); scheduleFrame() }
-        addButton(R.string.break_block) { edit(IslandSession.Edit.BREAK) }
+        breakButton = addButton(R.string.break_block) { edit(IslandSession.Edit.BREAK) }
         addButton(R.string.place_block) { edit(IslandSession.Edit.OCHRE) }
         val margin = (12 * resources.displayMetrics.density).toInt()
         val trayLayout = FrameLayout.LayoutParams(wrap, wrap, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
@@ -100,10 +112,25 @@ class MainActivity : Activity() {
         }
         setContentView(root)
         root.requestApplyInsets()
+        refreshTarget()
+    }
+
+    private fun refreshTarget() {
+        val target = island.hasBreakTarget()
+        if (target == displayedTarget) return
+        displayedTarget = target
+        aimRing.visibility = if (target) View.VISIBLE else View.INVISIBLE
+        val status = getString(if (target) R.string.break_target_in_reach else R.string.break_target_missing)
+        if (Build.VERSION.SDK_INT >= 30) {
+            breakButton.stateDescription = status
+        } else {
+            breakButton.contentDescription = getString(R.string.break_state_label, getString(R.string.break_block), status)
+        }
     }
 
     private fun edit(action: IslandSession.Edit) {
         if (!island.edit(action)) return
+        refreshTarget() // An edit can change the target even if the camera did not move.
         dirty = true
         renderer.updateTerrain(island.terrainVertices())
         surface.requestRender()
@@ -151,6 +178,7 @@ class MainActivity : Activity() {
         island.camera(nextCamera)
         if (nextCamera.contentEquals(shownCamera)) return false
         nextCamera.copyInto(shownCamera)
+        refreshTarget()
         dirty = true
         renderer.updateCamera(shownCamera)
         surface.requestRender()
