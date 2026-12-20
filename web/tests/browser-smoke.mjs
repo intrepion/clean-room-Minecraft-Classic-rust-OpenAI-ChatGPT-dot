@@ -7,6 +7,7 @@ import {once} from 'node:events';
 import {setTimeout as wait} from 'node:timers/promises';
 import {captureScene,differences} from './visual-reference.mjs';
 import {launchChromium} from './chromium-launch.mjs';
+import {serveOfflineUpdate} from './offline-update-fixture.mjs';
 
 const pacing=process.argv.includes('--draw-pacing');
 const visual=process.argv.includes('--visual-reference');
@@ -16,7 +17,9 @@ const specialized=[pacing,visual,printReference,desktop].some(Boolean);
 if([pacing,visual,printReference,desktop].filter(Boolean).length>1) throw new Error('Select one specialized browser check');
 const nativePath=process.env.TEST_NATIVE_BACKUP;
 if(nativePath && specialized) throw new Error('Choose native backup or a specialized browser mode');
-const base=process.env.TEST_URL || 'http://127.0.0.1:4321/';
+const cutover=process.argv.includes('--offline-update');
+if(cutover&&(specialized||nativePath||process.env.TEST_URL)) throw new Error('Offline update uses its own loopback fixture');
+let base=process.env.TEST_URL || 'http://127.0.0.1:4321/';
 const loopback=['127.0.0.1','localhost'].includes(new URL(base).hostname) && new URL(base).protocol==='http:';
 if((specialized||nativePath) && !loopback)
   throw new Error('Specialized browser checks require a loopback preview URL');
@@ -24,13 +27,14 @@ const nativeBackup=nativePath ? await readFile(resolve(nativePath)) : null;
 if(nativeBackup && (nativeBackup.length!==55324 || nativeBackup.toString('ascii',0,4)!=='OCR1'))
   throw new Error('Native backup fixture must be a complete OCR1 file');
 const browser=await launchChromium();
-let socket,downloads;
+let socket,downloads,rollout;
 async function retry(fn,label){
   let error;
   for(let i=0;i<100;i++){try{const value=await fn();if(value)return value;}catch(e){error=e;}await wait(100);}
   throw new Error(label,{cause:error});
 }
 try {
+  if(cutover){rollout=await serveOfflineUpdate();base=rollout.url;}
   const pages=await (await fetch(`http://127.0.0.1:${browser.port}/json/list`,{signal:AbortSignal.timeout(5000)})).json();
   socket=new WebSocket(pages.find(x=>x.type==='page').webSocketDebuggerUrl);
   await once(socket,'open',{signal:AbortSignal.timeout(5000)});
@@ -364,6 +368,26 @@ try {
       })();void 0`);
       assert.equal(await retry(()=>evaluate('window.ochreRefreshResult'),'Offline refresh check timed out'),'preserved');
     }
+    const savedWorld=()=>evaluate("localStorage.getItem('ochre-reach:world:v1')");
+    const beforeCutover=rollout?await savedWorld():null;
+    if(rollout){
+      const release=()=>evaluate('document.documentElement.dataset.testRelease');
+      assert.equal(await release(),'1');
+      rollout.advance();
+      await send('Page.reload');
+      await retry(async()=>await release()==='2'&&await ready(),'Updated game did not boot online');
+      await retry(()=>evaluate("document.querySelector('#game')?.hasAttribute('data-offline-ready')"),'Updated offline assets did not cache');
+      const assets=await retry(async()=>{
+        await evaluate(`(async()=>{
+          const {scope}=await navigator.serviceWorker.ready;
+          const cache=await caches.open('ochre-reach:static:v1:'+scope);
+          window.ochreCutoverAssets=(await cache.keys()).map(request=>new URL(request.url).pathname);
+        })();void 0`);
+        return evaluate('window.ochreCutoverAssets');
+      },'Updated offline cache could not be inspected');
+      assert.ok(assets.some(path=>path.includes('/_astro/v2/')),'Updated assets are not in the offline cache');
+      assert.ok(!assets.some(path=>path.includes('/_astro/v1/')),'Obsolete assets remain after a complete update');
+    }
     await send('Network.enable');
     await send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
     await evaluate('window.__ochreBeforeReload = true');
@@ -372,7 +396,11 @@ try {
     assert.equal(await evaluate("document.querySelector('#status').textContent"),'Local world restored.');
     await evaluate("document.querySelector('#save').click()");
     assert.equal(await voxels(),afterEdit);
-    if(loopback)console.log('Incomplete offline update preserved the cached bundle and edited world.');
+    if(rollout){
+      assert.equal(await evaluate('document.documentElement.dataset.testRelease'),'2','Offline fallback did not load the updated release');
+      assert.equal((await savedWorld())===beforeCutover,true,'Updated release changed the saved world bytes');
+      console.log('Complete offline update replaced the old assets and reopened the edited world offline.');
+    }else if(loopback)console.log('Incomplete offline update preserved the cached bundle and edited world.');
     await tap('#enter');
     await wait(100);
     await tap('[data-edit="1"]');
@@ -558,6 +586,7 @@ try {
   }
 } finally {
   socket?.close();
+  rollout?.close();
   try { await browser.close(); } finally {
     if(downloads) await rm(downloads,{recursive:true,force:true,maxRetries:3});
   }
