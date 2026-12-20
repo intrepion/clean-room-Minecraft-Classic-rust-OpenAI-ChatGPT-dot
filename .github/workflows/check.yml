@@ -41,6 +41,17 @@ jobs:
           cargo +1.100.1 test --locked -p ochre-desktop --features gamepad
       - run: cargo +1.100.1 build --locked --release -p ochre-desktop
       - run: cargo +1.100.1 run --locked --release -p island-core --example replay
+      - name: Report hosted desktop first frame
+        if: runner.os == 'Windows' || runner.os == 'macOS'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python scripts/desktop-first-frame.py dx12 target/release/ochre-desktop.exe
+          else
+            python3 scripts/desktop-first-frame.py metal target/release/ochre-desktop
+          fi
   web:
     runs-on: ubuntu-latest
     env:
