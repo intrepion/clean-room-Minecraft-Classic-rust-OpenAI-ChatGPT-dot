@@ -146,19 +146,34 @@ struct Replay {
         expectedBroken[target] = 0
         guard broken == expectedBroken else { throw CheckFailure.unexpectedResult }
 
+        let expectedMaterials: [(String, UInt8)] = [
+            ("Ochre", 1), ("Clay", 2), ("Chalk", 3), ("Timber", 4), ("Teal", 5),
+        ]
+        var material = IslandSession.Material.ochre
+        for (title, value) in expectedMaterials {
+            let branch = try IslandSession(snapshot: broken)
+            guard material.title == title, material.edit.rawValue == value,
+                  branch.edit(material.edit) else { throw CheckFailure.unexpectedResult }
+            var expected = broken
+            expected[target] = value
+            guard try branch.snapshot() == expected else { throw CheckFailure.unexpectedResult }
+            material = material.next
+        }
+        guard material == .ochre else { throw CheckFailure.unexpectedResult }
+
         let restored = try IslandSession(snapshot: broken)
-        guard restored.edit(.ochre) else { throw CheckFailure.unexpectedResult }
+        guard restored.edit(.timber) else { throw CheckFailure.unexpectedResult }
         for _ in 0..<120 { restored.tick(lateral: 0, forward: 0, jump: false) }
         let replaced = try restored.snapshot()
         var expectedReplaced = before
-        expectedReplaced[target] = IslandSession.Edit.ochre.rawValue
+        expectedReplaced[target] = IslandSession.Edit.timber.rawValue
         guard replaced == expectedReplaced else { throw CheckFailure.unexpectedResult }
 
         for stale in [before, broken] {
             guard stale != replaced else { throw CheckFailure.unexpectedResult }
         }
         let staleWorld = try IslandSession(snapshot: before)
-        _ = staleWorld.edit(.ochre)
+        _ = staleWorld.edit(.timber)
         guard try staleWorld.snapshot() != replaced else { throw CheckFailure.unexpectedResult }
         return (before, broken, replaced)
     }

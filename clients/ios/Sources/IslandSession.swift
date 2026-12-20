@@ -11,6 +11,27 @@ final class IslandSession {
         case breakBlock = 0, ochre = 1, clay = 2, chalk = 3, timber = 4, teal = 5
     }
 
+    enum Material: Int, CaseIterable {
+        case ochre, clay, chalk, timber, teal
+
+        private var choice: (title: String, edit: Edit) {
+            switch self {
+            case .ochre: ("Ochre", .ochre)
+            case .clay: ("Clay", .clay)
+            case .chalk: ("Chalk", .chalk)
+            case .timber: ("Timber", .timber)
+            case .teal: ("Teal", .teal)
+            }
+        }
+
+        var title: String { choice.title }
+        var edit: Edit { choice.edit }
+        var next: Self {
+            let materials = Self.allCases
+            return materials[(rawValue + 1) % materials.count]
+        }
+    }
+
     struct Camera {
         let position: SIMD3<Float>
         let direction: SIMD3<Float>

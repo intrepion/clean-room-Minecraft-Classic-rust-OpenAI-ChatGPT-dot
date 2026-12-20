@@ -24,6 +24,14 @@ final class LifecycleUITests: XCTestCase {
                       "The Files backup action must be available on the terrain view.")
         if identifier == "break-block" {
             XCTAssertEqual(button.value as? String, "Block in reach")
+        } else {
+            let material = app.buttons["select-material"]
+            XCTAssertTrue(material.isHittable)
+            XCTAssertEqual(material.value as? String, "Ochre")
+            for name in ["Clay", "Chalk", "Timber", "Teal", "Ochre", "Clay", "Chalk", "Timber"] {
+                material.tap()
+                XCTAssertEqual(material.value as? String, name)
+            }
         }
         button.tap()
         XCUIDevice.shared.press(.home)
