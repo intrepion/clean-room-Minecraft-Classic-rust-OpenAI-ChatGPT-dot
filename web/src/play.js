@@ -279,10 +279,14 @@ export async function boot(root) {
       if(request===restoreRequest) msg('Not a valid world backup. Your world was not changed.');
     }
   });
-  confirmation.addEventListener('close',()=>{restoreBytes=null;});
+  confirmation.addEventListener('close',()=>{
+    // A previous close notification can arrive after another file reopened the dialog.
+    if(!confirmation.open) restoreBytes=null;
+  });
   q('#restore-confirm').addEventListener('click',()=>{
     const bytes=restoreBytes;
-    if(!bytes) return;
+    if(!confirmation.open||!bytes) return;
+    restoreBytes=null;
     try {
       // Recheck the staged bytes, then commit to storage before replacing the
       // live world. The remaining load is synchronous and uses the same bytes.
