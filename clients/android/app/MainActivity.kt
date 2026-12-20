@@ -24,6 +24,7 @@ class MainActivity : Activity() {
     private lateinit var aimRing: View
     private lateinit var breakButton: Button
     private var displayedTarget: Boolean? = null
+    private var material = BuildingMaterial.OCHRE
     private val island get() = storage.island
     private var dirty = false
     private var showSaveFailure = false
@@ -85,18 +86,29 @@ class MainActivity : Activity() {
         }
         root.addView(marker, FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER))
 
-        val tray = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun addButton(label: Int, action: () -> Unit): Button {
-            val button = Button(this).apply {
-                setText(label)
-                setOnClickListener { if (active && hasWindowFocus()) action() }
-            }
-            tray.addView(button, LinearLayout.LayoutParams(wrap, wrap))
-            return button
+        val tray = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
         }
-        addButton(R.string.jump) { input.jump(); scheduleFrame() }
-        breakButton = addButton(R.string.break_block) { edit(IslandSession.Edit.BREAK) }
-        addButton(R.string.place_block) { edit(IslandSession.Edit.OCHRE) }
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun button(label: Int, action: (Button) -> Unit): Button = Button(this).apply {
+            setText(label)
+            setOnClickListener { if (active && hasWindowFocus()) action(this) }
+        }
+        fun addAction(label: Int, action: () -> Unit): Button =
+            button(label) { action() }.also { actions.addView(it, LinearLayout.LayoutParams(wrap, wrap)) }
+        addAction(R.string.jump) { input.jump(); scheduleFrame() }
+        breakButton = addAction(R.string.break_block) { edit(IslandSession.Edit.BREAK) }
+        addAction(R.string.place_block) { edit(material.edit) }
+        val materialButton = button(R.string.material_ochre) {
+            material = material.next()
+            showMaterial(it)
+        }.apply {
+            minimumHeight = (48 * resources.displayMetrics.density + 0.5f).toInt()
+        }
+        showMaterial(materialButton)
+        tray.addView(materialButton, LinearLayout.LayoutParams(wrap, wrap))
+        tray.addView(actions, LinearLayout.LayoutParams(wrap, wrap))
         val margin = (12 * resources.displayMetrics.density).toInt()
         val trayLayout = FrameLayout.LayoutParams(wrap, wrap, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         trayLayout.bottomMargin = margin
@@ -113,6 +125,23 @@ class MainActivity : Activity() {
         setContentView(root)
         root.requestApplyInsets()
         refreshTarget()
+    }
+
+    private fun showMaterial(button: Button) {
+        val title = getString(when (material) {
+            BuildingMaterial.OCHRE -> R.string.material_ochre
+            BuildingMaterial.CLAY -> R.string.material_clay
+            BuildingMaterial.CHALK -> R.string.material_chalk
+            BuildingMaterial.TIMBER -> R.string.material_timber
+            BuildingMaterial.TEAL -> R.string.material_teal
+        })
+        button.text = title
+        if (Build.VERSION.SDK_INT >= 30) {
+            button.contentDescription = getString(R.string.building_material)
+            button.stateDescription = title
+        } else {
+            button.contentDescription = getString(R.string.material_state_label, title)
+        }
     }
 
     private fun refreshTarget() {
