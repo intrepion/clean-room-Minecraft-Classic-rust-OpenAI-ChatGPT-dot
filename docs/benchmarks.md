@@ -12,6 +12,47 @@ Result fields separate generation, simulation, mesh creation, triangle count and
 
 Remaining benchmark work: record real cold-start times, process CPU, peak RSS, GPU busy time, p50/p95/p99 frame time and input-to-presentation separately on target machines. Baseline each GPU backend and window/display profile before setting noisy timing thresholds. Do not compare the software WebGL CI smoke against hardware. The first automatic checks are functional replay parity, a 40 KiB uncompressed WASM size ceiling, and core line coverage; hardware performance regressions are not yet enforced.
 
+## Release footprint by component
+
+From a clean checkout with the pinned Rust and Node toolchains, the WASM
+target, locked Cargo dependencies cached, and the locked web dependencies
+installed with `npm --prefix web ci`, run:
+
+```sh
+RUSTUP_TOOLCHAIN=1.100.1 python3 -B scripts/report-release-footprint.py
+python3 -B scripts/test-release-footprint.py
+```
+
+Pass `--include-gamepad` only when the native build prerequisites for that
+feature are available. Use the same `PAGES_BASE` when comparing static
+bundles. The report builds stripped release outputs, then immediately
+measures the files produced for each configuration. It counts distinct
+external package names and versions in Cargo's target-specific normal
+dependency graph, excluding workspace crates and build/dev edges. That is
+a graph count, not the number of independently shipped libraries. The
+optional server and gamepad configurations are separate.
+
+For the web client, raw WASM is already included in total static bytes.
+The npm count is lockfile entries for build tooling, including represented
+optional platforms and nested copies; those npm packages do not ship to the
+player. Static bytes are uncompressed files, not transferred bytes, and do
+not measure the offline cache or browser memory.
+
+On Dec 20 on Omarchy, source `708bb86` with Rust 1.100.1, Node 26.15.1,
+npm 11.21.3, Astro 7.5.2, and the Pages subpath:
+
+| Configuration | Uncompressed artifact bytes | External Cargo package versions |
+| --- | ---: | ---: |
+| Linux ARM64 desktop, default | 8,396,672 | 118 |
+| Linux ARM64 desktop, gamepad | 8,920,968 | 127 |
+| Linux ARM64 optional server | 4,485,280 | 74 |
+| Browser WASM bridge | 28,429 | 0 |
+| Complete static site (includes WASM) | 47,833 | Not a Cargo artifact |
+
+The shared Rust simulation also has zero external normal dependencies. The
+web build lockfile has 283 package entries excluding its root. The table
+does not infer sizes or dependency counts for Windows, macOS, iOS or Android.
+
 ## Repeatable CPU replay report
 
 From a clean checkout on a quiet machine, build without coverage or profiling
