@@ -3,7 +3,12 @@
 set -euo pipefail
 report_count=
 resize=
-if [[ ${1:-} == --resize ]]; then
+backup=
+if [[ ${1:-} == --preview-backup ]]; then
+  [[ $# == 3 && -f $2 ]] || { echo "Use --preview-backup FILE before the executable." >&2; exit 2; }
+  backup=$(realpath -- "$2")
+  shift 2
+elif [[ ${1:-} == --resize ]]; then
   resize=1
   shift
   command -v jq >/dev/null || { echo "Resize mode requires jq." >&2; exit 2; }
@@ -17,7 +22,7 @@ elif [[ ${1:-} == --report ]]; then
   command -v python3 >/dev/null || { echo "Report mode requires Python 3" >&2; exit 2; }
 fi
 if [[ $# != 1 || ! -x $1 || -d $1 ]]; then
-  echo "Usage: $0 [--report launches | --resize] path/to/release/ochre-desktop" >&2
+  echo "Usage: $0 [--report launches | --resize | --preview-backup FILE] path/to/release/ochre-desktop" >&2
   exit 2
 fi
 game=$(realpath -- "$1")
@@ -108,7 +113,14 @@ if [[ -n $resize ]]; then
   game_pid=
   printf '%s\n' 'desktop resize smoke: presented 640x400 and 1024x640'
 else
-  WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 timeout -k 2s 20s "$game" --smoke >"$work/game.log" 2>&1
+  args=(--smoke)
+  if [[ -n $backup ]]; then
+    args+=(--preview-backup "$backup")
+  fi
+  WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 timeout -k 2s 20s "$game" "${args[@]}" >"$work/game.log" 2>&1
+  if [[ -n $backup ]]; then
+    grep -Fqx 'desktop smoke: loaded read-only backup' "$work/game.log"
+  fi
   if ! grep -Fqx 'desktop smoke: presented one frame' "$work/game.log"; then
     echo "Desktop exited without the first-frame confirmation" >&2
     exit 1
