@@ -230,6 +230,7 @@ impl Gpu {
             self.revision = Some(game.revision());
         }
         let [x, y, z, a, b, c] = game.camera();
+        let break_target = !paused && game.has_break_target();
         let u = [
             x,
             y,
@@ -238,7 +239,7 @@ impl Gpu {
             a,
             b,
             c,
-            0.0,
+            f32::from(u8::from(break_target)),
             self.config.width as f32,
             self.config.height as f32,
             selected as f32,
@@ -279,7 +280,8 @@ impl Gpu {
             pass.set_vertex_buffer(0, self.vertices.slice(..));
             pass.draw(0..self.count, 0..1);
             pass.set_pipeline(&self.hud);
-            pass.draw(0..6, 0..if paused { 13 } else { 12 });
+            // The extra HUD quad is either Pause or the aiming ring, never both.
+            pass.draw(0..6, 0..if paused || break_target { 13 } else { 12 });
         }
         self.queue.submit(Some(encoder.finish()));
         window.pre_present_notify();

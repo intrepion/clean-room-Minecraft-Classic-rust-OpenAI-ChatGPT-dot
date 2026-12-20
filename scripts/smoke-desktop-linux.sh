@@ -5,6 +5,7 @@ report_count=
 render_node=
 resize=
 focus=
+target_hud=
 input_timing=
 pause_mode=
 save_lifecycle=
@@ -40,9 +41,13 @@ elif [[ ${1:-} == --pause-report || ${1:-} == --pause-buffers || ${1:-} == --pau
   for tool in python3 cc pkg-config; do
     command -v "$tool" >/dev/null || { echo "Desktop pause and frame pacing checks require $tool." >&2; exit 2; }
   done
-elif [[ ${1:-} == --focus-input || ${1:-} == --input-timing || ${1:-} == --hardware-gl-input-timing ]]; then
-  if [[ $1 == --focus-input ]]; then
+elif [[ ${1:-} == --focus-input || ${1:-} == --target-hud || ${1:-} == --input-timing || ${1:-} == --hardware-gl-input-timing ]]; then
+  if [[ $1 == --focus-input || $1 == --target-hud ]]; then
     focus=1
+    if [[ $1 == --target-hud ]]; then
+      command -v grim >/dev/null || { echo "Target HUD mode requires grim." >&2; exit 2; }
+      target_hud=1
+    fi
     command -v foot >/dev/null || { echo "Focus input mode requires foot." >&2; exit 2; }
   else
     input_timing=1
@@ -69,7 +74,7 @@ elif [[ ${1:-} == --report || ${1:-} == --hardware-gl-report ]]; then
   command -v python3 >/dev/null || { echo "Report mode requires Python 3" >&2; exit 2; }
 fi
 if [[ $# != 1 || ! -x $1 || -d $1 ]]; then
-  echo "Usage: $0 [--report launches | --hardware-gl-report NODE launches | --resize | --focus-input | --save-lifecycle | --pause-report | --pause-buffers | --pause-gpu NODE | --hardware-gl-frame-pacing NODE | --hardware-gl-walk-report NODE | --hardware-gl-edit-report NODE | --input-timing | --hardware-gl-input-timing NODE | --preview-backup FILE] path/to/release/ochre-desktop" >&2
+  echo "Usage: $0 [--report launches | --hardware-gl-report NODE launches | --resize | --focus-input | --target-hud | --save-lifecycle | --pause-report | --pause-buffers | --pause-gpu NODE | --hardware-gl-frame-pacing NODE | --hardware-gl-walk-report NODE | --hardware-gl-edit-report NODE | --input-timing | --hardware-gl-input-timing NODE | --preview-backup FILE] path/to/release/ochre-desktop" >&2
   exit 2
 fi
 game=$(realpath -- "$1")
@@ -149,7 +154,7 @@ if [[ -n $focus || -n $input_timing || -n $pause_mode || -n $save_lifecycle ]]; 
   [[ -z $render_node ]] || input_mode=hardware-timing
   [[ -z $pause_mode ]] || input_mode=$pause_mode
   [[ -z $save_lifecycle ]] || input_mode=save-lifecycle
-  env "${game_env[@]}" OCHRE_DRM_RENDER_NODE="$render_node" \
+  env "${game_env[@]}" OCHRE_DRM_RENDER_NODE="$render_node" OCHRE_TEST_TARGET_HUD="$target_hud" \
     python3 -I "$(dirname -- "$0")/desktop-focus-input.py" "$input_mode" "$game" "${sockets[0]}" "$work"
 elif [[ -n $resize ]]; then
   WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 "$game" --smoke-resize >"$work/game.log" 2>&1 &
