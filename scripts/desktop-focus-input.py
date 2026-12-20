@@ -213,30 +213,78 @@ def main(mode, game, socket, work):
         # Wayland exposes the seat's keyboard capability before the game maps.
         wait_for(lambda: next((True for device in sway("-t", "get_inputs")
                                if device.get("type") == "keyboard"), None), "private keyboard")
-        timing_flags = {"timing": "--input-timing", "hardware-timing": "--hardware-gl-input-timing"}
-        game_env = {k: v for k, v in os.environ.items() if k != "WAYLAND_DEBUG"}
-        if mode == "pause-buffers":
-            game_env["WAYLAND_DEBUG"] = "client"
-        app_args = [timing_flags[mode]] if mode in timing_flags else []
-        app = launch(game, *app_args, env=game_env)
-        app_id = wait_for(lambda: exact_window(app.pid, "Ochre Reach | "), "game window")
-        focus(app_id)
-
         def send(commands):
             keys.stdin.write(commands.encode("ascii"))
             keys.stdin.flush()
 
-        if mode in ("pause-report", "pause-buffers"):
-            pause_probe(app, send, work / "game.log", read_position, trace=mode == "pause-buffers")
+        def finish_keyboard():
             keys.stdin.close()
             if keys.wait(timeout=3):
                 raise RuntimeError("Virtual keyboard exited unsuccessfully")
+
+        def open_game(*args, env):
+            app = launch(game, *args, env=env)
+            app_id = wait_for(lambda: exact_window(app.pid, "Ochre Reach | "), "game window")
+            focus(app_id)
+            return app, app_id
+
+        def close_game(app):
+            node = exact_window(app.pid, "Ochre Reach | ")
+            if node is None or not all(r["success"] for r in sway(f"[con_id={node}] kill")):
+                raise RuntimeError("Could not close test-owned game window")
+            if app.wait(timeout=5):
+                raise RuntimeError("Game did not exit successfully after window close")
+
+        timing_flags = {"timing": "--input-timing", "hardware-timing": "--hardware-gl-input-timing"}
+        game_env = {k: v for k, v in os.environ.items() if k != "WAYLAND_DEBUG"}
+        if mode == "save-lifecycle":
+            baseline_data = work / "baseline-data"
+            baseline_data.mkdir()
+            baseline, _ = open_game(env={**game_env, "XDG_DATA_HOME": str(baseline_data)})
+            baseline_save = baseline_data / "Ochre Reach/island.save"
+            if baseline_save.exists():
+                raise RuntimeError("Baseline slot was written before window close")
+            close_game(baseline)
+            if not baseline_save.exists():
+                raise RuntimeError("Normal window close did not create the baseline save")
+            default = baseline_save.read_bytes()
+            if len(default) != 55324 or default[:4] != b"OCR1":
+                raise RuntimeError("Unexpected baseline world format")
+
+            app, _ = open_game(env=game_env)
+            send("rw")
+            time.sleep(0.6)
+            send("W")
+            if save.exists():
+                raise RuntimeError("New save was written before window close")
+            close_game(app)
+            coords = read_position("save written on normal window close without F5")
+            if coords == struct.unpack_from("<iii", default, 4)[::2]:
+                raise RuntimeError("Window close did not persist the new player position")
+            closed_snapshot = save.read_bytes()
+
+            app, _ = open_game(env=game_env)
+            send("s")
+            read_position("fresh F5 save from the reopened game")
+            if save.read_bytes() != closed_snapshot:
+                raise RuntimeError("Reopened desktop did not load the exact saved world")
+            close_game(app)
+            finish_keyboard()
+            print(f"desktop save lifecycle: normal close and fresh reopen matched {len(closed_snapshot)} bytes")
+            return
+
+        if mode == "pause-buffers":
+            game_env["WAYLAND_DEBUG"] = "client"
+        app_args = [timing_flags[mode]] if mode in timing_flags else []
+        app, app_id = open_game(*app_args, env=game_env)
+
+        if mode in ("pause-report", "pause-buffers"):
+            pause_probe(app, send, work / "game.log", read_position, trace=mode == "pause-buffers")
+            finish_keyboard()
             return
         if mode in timing_flags:
             measure(send, work / "game.log", hardware_gl=mode == "hardware-timing")
-            keys.stdin.close()
-            if keys.wait(timeout=3):
-                raise RuntimeError("Virtual keyboard exited unsuccessfully")
+            finish_keyboard()
             return
         send("s")
         initial = read_position("initial F5 save")
@@ -274,9 +322,7 @@ def main(mode, game, socket, work):
         send("s")
         if read_position("F5 after fresh W was released") != fresh:
             raise RuntimeError("Movement continued after releasing W")
-        keys.stdin.close()
-        if keys.wait(timeout=3):
-            raise RuntimeError("Virtual keyboard exited unsuccessfully")
+        finish_keyboard()
         print("desktop focus input: movement, focus pause, held-key clearing, fresh movement passed")
     finally:
         for proc in reversed(processes):
