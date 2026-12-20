@@ -6,6 +6,7 @@ use gpu::Gpu;
 use island_core::{Block, Edit, Game};
 use std::{
     collections::HashSet,
+    ffi::OsString,
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -111,6 +112,63 @@ impl ResizeSmoke {
     }
 }
 
+#[derive(Debug, Default)]
+struct Launch {
+    backup: Option<PathBuf>,
+    smoke: bool,
+    resize_smoke: bool,
+}
+
+impl Launch {
+    fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Self, &'static str> {
+        let mut result = Self::default();
+        let mut args = args.into_iter();
+        while let Some(arg) = args.next() {
+            match arg.to_str() {
+                Some("--smoke") if !result.smoke => result.smoke = true,
+                Some("--smoke-resize") if !result.smoke => {
+                    result.smoke = true;
+                    result.resize_smoke = true;
+                }
+                Some("--preview-backup") if result.backup.is_none() => {
+                    let path = args.next().ok_or("--preview-backup needs a file path")?;
+                    if path.is_empty() || path.to_str().is_some_and(|value| value.starts_with("--"))
+                    {
+                        return Err("--preview-backup needs a file path");
+                    }
+                    result.backup = Some(PathBuf::from(path));
+                }
+                _ => {
+                    return Err(
+                        "Usage: ochre-desktop [--preview-backup FILE] [--smoke | --smoke-resize]",
+                    );
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    fn open_world(&self) -> io::Result<(Game, Option<PathBuf>)> {
+        let Some(path) = &self.backup else {
+            return Ok(startup_game(if self.smoke { None } else { save_path() }));
+        };
+        if !fs::metadata(path)?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Backup must be a regular file",
+            ));
+        }
+        let game = load_game(path).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Backup is not a valid Ochre Reach world",
+            )
+        })?;
+        // Never save to the imported backup or the normal local save in this mode.
+        Ok((game, None))
+    }
+}
+
 struct App {
     game: Game,
     window: Option<Arc<Window>>,
@@ -129,6 +187,7 @@ struct App {
     controller: Option<gamepad::Controller>,
     smoke: bool,
     resize_smoke: Option<ResizeSmoke>,
+    backup_preview: bool,
     frames: u32,
     smoke_deadline: Instant,
     error: Option<String>,
@@ -272,7 +331,11 @@ impl ApplicationHandler for App {
             return;
         }
         let attr = Window::default_attributes()
-            .with_title("Ochre Reach | WASD · Space · 1–5 · Click to look · F5 Save")
+            .with_title(if self.backup_preview {
+                "Ochre Reach | Backup preview · Read only"
+            } else {
+                "Ochre Reach | WASD · Space · 1–5 · Click to look · F5 Save"
+            })
             .with_inner_size(winit::dpi::LogicalSize::new(1000.0, 680.0));
         let w = match e.create_window(attr) {
             Ok(w) => Arc::new(w),
@@ -482,11 +545,14 @@ fn startup_game(mut path: Option<PathBuf>) -> (Game, Option<PathBuf>) {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let resize_smoke = std::env::args().any(|arg| arg == "--smoke-resize");
-    let smoke = resize_smoke || std::env::args().any(|arg| arg == "--smoke");
-    let (game, path) = startup_game(if smoke { None } else { save_path() });
-    let mut app = new_app(game, path, smoke);
-    if resize_smoke {
+    let launch = Launch::parse(std::env::args_os().skip(1)).map_err(io::Error::other)?;
+    let (game, path) = launch.open_world()?;
+    let mut app = new_app(game, path, launch.smoke);
+    app.backup_preview = launch.backup.is_some();
+    if app.backup_preview && app.smoke {
+        println!("desktop smoke: loaded read-only backup");
+    }
+    if launch.resize_smoke {
         app.resize_smoke = Some(ResizeSmoke::default());
     }
     EventLoop::new()?.run_app(&mut app)?;
@@ -496,7 +562,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if app.resize_smoke.is_some_and(|resize| !resize.done()) {
         return Err("Desktop resize smoke exited before both sizes presented".into());
     }
-    if smoke && app.frames == 0 {
+    if launch.smoke && app.frames == 0 {
         return Err("Desktop smoke exited without drawing".into());
     }
     Ok(())
@@ -528,6 +594,7 @@ fn new_app(game: Game, path: Option<PathBuf>, smoke: bool) -> App {
         },
         smoke,
         resize_smoke: None,
+        backup_preview: false,
         frames: 0,
         smoke_deadline: now + Duration::from_secs(10),
         error: None,
@@ -648,6 +715,46 @@ mod tests {
         assert!(!smoke.done());
         smoke.frame(large, large);
         assert!(smoke.done());
+    }
+
+    #[test]
+    fn preview_argument_is_explicit_and_keeps_os_paths() {
+        let flags = ["--preview-backup", "island backup.ocr", "--smoke"].map(OsString::from);
+        let launch = Launch::parse(flags).unwrap();
+        assert_eq!(launch.backup, Some(PathBuf::from("island backup.ocr")));
+        assert!(launch.smoke && !launch.resize_smoke);
+        for invalid in [
+            vec!["--preview-backup"],
+            vec!["--preview-backup", "--smoke"],
+            vec!["--smoke", "--smoke-resize"],
+            vec!["island.ocr"],
+        ] {
+            assert!(Launch::parse(invalid.into_iter().map(OsString::from)).is_err());
+        }
+    }
+
+    #[test]
+    fn valid_preview_has_no_writable_path_and_invalid_preview_does_not_fallback() -> io::Result<()>
+    {
+        let folder = TestFolder::new()?;
+        let archive = folder.0.join("browser island.ocr");
+        let original = Game::new(87).save();
+        fs::write(&archive, &original)?;
+        let launch = Launch {
+            backup: Some(archive.clone()),
+            ..Launch::default()
+        };
+        let (world, path) = launch.open_world()?;
+        assert_eq!(world.save(), original);
+        assert!(path.is_none());
+        assert_eq!(fs::read(&archive)?, original);
+        fs::write(&archive, b"bad backup")?;
+        assert_eq!(
+            launch.open_world().err().unwrap().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(fs::read(archive)?, b"bad backup");
+        Ok(())
     }
 
     #[test]

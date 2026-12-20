@@ -22,6 +22,20 @@ cargo run --locked --release -p ochre-desktop
 
 On desktop, **Enter** or a left click starts or resumes play. **Esc** or switching away pauses the game and releases the mouse. Press **F5** to save. Quitting normally also saves. The desktop client uses winit and raw wgpu. Gameplay and save bytes are shared with the browser; the native and browser renderers are independent. The palette, crosshair, and pause panel are rendered in wgpu, not a desktop widget toolkit.
 
+### Preview a backup on desktop
+
+Open a browser download or a native Ochre Reach snapshot without changing
+either the file or the normal desktop save:
+
+```sh
+cargo run --locked --release -p ochre-desktop -- --preview-backup "ochre-reach.ocr"
+```
+
+You can explore and edit the preview, but those changes are discarded at
+exit. Invalid or missing backups stop before a window opens. The matching
+Linux headless check is `scripts/smoke-desktop-linux.sh --preview-backup
+FILE target/release/ochre-desktop`.
+
 ### Optional desktop controller
 
 ```sh
