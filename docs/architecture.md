@@ -12,7 +12,16 @@ The browser uses Astro as a build dependency, then serves static files and a sma
 
 ## Coverage and security
 
-Core tests include replay/save round trips, movement/collision/edits, invalid saves, and mesh determinism. The core can be tested independently; no driver exclusions are applied to it. The initial automated line floor applies to the core only. Platform glue is checked by a browser smoke test and cross-platform native builds; the browser smoke samples actual rendered terrain and verifies a saved block edit, and opt-in visual, native interaction, mutation and adapter coverage reports document their own scope. These reports do not expand the required coverage gate. An optional instrumented nightly report for this initial core measured 302 executable lines and 102 branches, of which 292 lines (96.69%) and 89 branches (87.25%) ran. These file-level counts include inline tests; production builds and the required CI remain on stable Rust. Do not interpret the core percentage as whole-project coverage.
+Core tests include replay/save round trips, movement/collision/edits, invalid saves, and mesh determinism. The core can be tested independently; no driver exclusions are applied to it. The initial automated line floor applies to the core only. Platform glue is checked by a browser smoke test and cross-platform native builds; the browser smoke samples actual rendered terrain and verifies a saved block edit, and opt-in visual, native interaction, mutation and adapter coverage reports document their own scope. These reports do not expand the required coverage gate.
+
+An opt-in file-level report on Omarchy ARM64 used Rust nightly
+2026-12-18 and its matching LLVM tools, building the `island-core --lib`
+tests with `-C instrument-coverage -Z coverage-options=branch`. It measured
+112/112 branches (100%) and 457/458 lines (99.78%) in `crates/core/src/lib.rs`,
+including inline tests. The one unhit line is the panic that would signal
+rejection of a valid replay save. It remains in the denominator. This
+does not measure other crates, examples or clients; production builds and
+required CI remain on stable Rust.
 
 RustSec and npm audits run in CI. The npm gate blocks high and critical findings. The locked Astro tree currently reports moderate transitive CSS selector advisories via its SVG optimizer. No untrusted SVG, selectors, or server-side rendering participate in this build. Track an upstream fix; do not use a forced downgrade to clear an audit number.
 
