@@ -48,6 +48,32 @@ Record the source revision and Mesa/Sway versions alongside comparisons.
 This is a software startup baseline, not cold boot, an interactive frame-time
 benchmark, or a measure of GPU usage.
 
+### Linux hardware GL launch report
+
+On a quiet Linux machine with hardware GLES support already installed,
+supply its DRM render node (the one below is Omarchy's):
+
+```sh
+cargo build --locked --release -p ochre-desktop
+./scripts/smoke-desktop-linux.sh --hardware-gl-report /dev/dri/renderD128 20 target/release/ochre-desktop
+```
+
+This uses a private headless Sway session with a GLES compositor instead
+of Pixman. Every launch must identify the same GL adapter, reported by
+wgpu as an integrated or discrete GPU, and submit one frame. CPU or
+unidentified adapters fail rather than silently becoming a software result.
+
+On Omarchy ARM64 (Linux 7.3, Sway 1.12, Mesa Aurora 26.3-devel),
+the Apple M1 Pro GLES run measured 23.9 ms median,
+25.5 ms p95, and 83.1 MiB maximum game-process RSS. The same 8,396,672-byte
+binary under private Pixman/software GLES measured 48.2 ms median, 50.1 ms
+p95, and 121.2 MiB maximum RSS. Each run used 20 processes and one
+discarded warm-up. The compositor and driver both differ, so these are
+launch-through-exit baselines, not isolated GPU speedups, GPU utilization,
+first visible frame, or physical display measurements. The private Pixman
+session did not expose a usable wgpu Vulkan surface on this setup;
+no driver or system configuration was changed.
+
 ## Linux desktop input-to-submit diagnostic
 
 This is a separate opt-in diagnostic build, **not** the uninstrumented

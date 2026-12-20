@@ -23,6 +23,7 @@ impl Gpu {
     pub async fn new(
         window: Arc<Window>,
         display: winit::event_loop::OwnedDisplayHandle,
+        require_hardware_gl: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let instance = g::Instance::new(g::InstanceDescriptor::new_with_display_handle_from_env(
             Box::new(display),
@@ -35,6 +36,22 @@ impl Gpu {
                 ..Default::default()
             })
             .await?;
+        if require_hardware_gl {
+            let info = adapter.get_info();
+            if info.backend != g::Backend::Gl
+                || !matches!(
+                    info.device_type,
+                    g::DeviceType::IntegratedGpu | g::DeviceType::DiscreteGpu
+                )
+            {
+                return Err(format!(
+                    "Expected a known hardware GL adapter, got {:?} / {:?} ({})",
+                    info.backend, info.device_type, info.name
+                )
+                .into());
+            }
+            println!("desktop hardware GL adapter: {}", info.name);
+        }
         let (device, queue) = adapter
             .request_device(&g::DeviceDescriptor::default())
             .await?;
