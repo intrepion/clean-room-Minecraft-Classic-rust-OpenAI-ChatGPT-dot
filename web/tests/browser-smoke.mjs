@@ -1,6 +1,8 @@
 // Against `npm run preview -- --port 4321` after building the game and site.
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {once} from 'node:events';
 import {setTimeout as wait} from 'node:timers/promises';
 import {captureScene,differences} from './visual-reference.mjs';
@@ -14,7 +16,7 @@ const base=process.env.TEST_URL || 'http://127.0.0.1:4321/';
 if((pacing||visual||printReference) && !['http://127.0.0.1','http://localhost'].some(host=>new URL(base).origin.replace(/:[0-9]+$/,'')===host))
   throw new Error('Specialized browser checks require a loopback preview URL');
 const browser=await launchChromium();
-let socket;
+let socket,downloads;
 async function retry(fn,label){
   let error;
   for(let i=0;i<100;i++){try{const value=await fn();if(value)return value;}catch(e){error=e;}await wait(100);}
@@ -159,7 +161,8 @@ try {
     })()`),'Terrain did not render any non-sky pixels');
     assert.equal(await evaluate("document.querySelector('[data-block=\"4\"]').click();document.querySelector('[data-block=\"4\"]').getAttribute('aria-pressed')"),'true');
     await evaluate("document.querySelector('#save').click()");
-    assert.ok(await evaluate("localStorage.getItem('ochre-reach:world:v1').length>20"));
+    const startingSave=await evaluate("localStorage.getItem('ochre-reach:world:v1')");
+    assert.ok(startingSave.length>20);
     // Save encoding v1 stores voxel IDs after its 28-byte header.
     const voxels = () => evaluate("atob(localStorage.getItem('ochre-reach:world:v1')).slice(28)");
     const beforeEdit=await voxels();
@@ -217,11 +220,29 @@ try {
     await tap('[data-edit="0"]');
     await retry(async()=>await voxels()===afterEdit,'Muted edit did not update the world');
     assert.equal(await sounds(),1);
+    // The download comes from the in-memory world, not local storage or the network.
+    await evaluate("document.querySelector('#save').click()");
+    const liveSave=await evaluate("localStorage.getItem('ochre-reach:world:v1')");
+    assert.notEqual(liveSave,startingSave);
+    await evaluate(`localStorage.setItem('ochre-reach:world:v1',${JSON.stringify(startingSave)})`);
+    downloads=await mkdtemp(join(tmpdir(),'ochre-download-'));
+    await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
+    await tap('#backup');
+    const backup=await retry(()=>readFile(join(downloads,'ochre-reach.ocr')),'Offline backup did not download');
+    assert.equal(backup.length,55324);
+    assert.equal(backup.toString('ascii',0,4),'OCR1');
+    assert.deepEqual(backup,Buffer.from(liveSave,'base64'));
+    assert.equal(await evaluate("localStorage.getItem('ochre-reach:world:v1')"),startingSave);
+    await send('Emulation.setDeviceMetricsOverride',{width:320,height:740,deviceScaleFactor:1,mobile:true});
+    await retry(()=>evaluate("innerWidth===320"),'Narrow view did not resize');
+    assert.ok(await evaluate("document.querySelector('#backup').getBoundingClientRect().right <= innerWidth"));
     assert.deepEqual(failures,[]);
-    console.log('Browser smoke passed: WASM boot, WebGL 2, touch entry, visible terrain, block edit, saves, online/offline reload, and edit audio scheduling.');
+    console.log('Browser smoke passed: WASM boot, WebGL 2, touch entry, visible terrain, block edit, saves, online/offline reload, edit audio scheduling, and exact offline backup.');
   }
   }
 } finally {
   socket?.close();
-  await browser.close();
+  try { await browser.close(); } finally {
+    if(downloads) await rm(downloads,{recursive:true,force:true,maxRetries:3});
+  }
 }

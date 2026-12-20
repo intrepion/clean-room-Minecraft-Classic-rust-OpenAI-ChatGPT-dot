@@ -14,7 +14,7 @@ rustup target add wasm32-unknown-unknown
 npm --prefix web run preview -- --host 127.0.0.1
 ```
 
-Open the reported localhost URL. Click **Enter island**, use **WASD** to move, the mouse to look, **Space** to jump, left/right click to remove/place, and **1–5** to select a material. Touch devices get on-screen controls. Use **Save** before leaving. Local saves belong to the browser profile and origin, not an account; clearing site data removes them. Once offline assets are ready, the same URL can reload without a network connection. Successful block edits have quiet original sound cues, including offline. Use **Sound** (or **M** while playing) to mute them for the current session.
+Open the reported localhost URL. Click **Enter island**, use **WASD** to move, the mouse to look, **Space** to jump, left/right click to remove/place, and **1–5** to select a material. Touch devices get on-screen controls. Use **Save** before leaving. Local saves belong to the browser profile and origin, not an account; clearing site data removes them. Use **Backup** to download the current world as `ochre-reach.ocr`, even offline. Downloading does not replace the browser save. Browser backup import is not available yet. Once offline assets are ready, the same URL can reload without a network connection. Successful block edits have quiet original sound cues, including offline. Use **Sound** (or **M** while playing) to mute them for the current session.
 
 ```sh
 cargo run --locked --release -p ochre-desktop
