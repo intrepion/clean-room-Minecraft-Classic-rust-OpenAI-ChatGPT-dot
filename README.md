@@ -107,6 +107,8 @@ The server binds only to `127.0.0.1`. It accepts binary ConnectRPC calls using [
 
 ## Verify
 
+See [client verification](docs/client-verification.md) for launch, input and offline-save evidence by platform, including what still needs a live runtime.
+
 ```sh
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
