@@ -16,7 +16,10 @@ class FirstFrameTest(unittest.TestCase):
         self.assertTrue(self.run_child(f"print({marker!r})")[0])
         self.assertFalse(self.run_child("pass")[0])
         self.assertFalse(self.run_child(f"print({marker!r}); raise SystemExit(3)")[0])
-        self.assertFalse(self.run_child(f"print({marker!r}); print({marker!r})")[0])
+        self.assertFalse(self.run_child(f"print('not proof: ' + {marker!r})")[0])
+
+    def test_queued_redraw_can_report_a_second_frame(self):
+        self.assertTrue(self.run_child(f"print({marker!r}); print({marker!r})")[0])
 
     def test_timeout_and_unexpected_save_are_not_passes(self):
         self.assertFalse(self.run_child("import time; time.sleep(1)", timeout=0.05)[0])
