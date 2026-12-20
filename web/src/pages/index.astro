@@ -42,7 +42,7 @@ const wasm = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/game.wasm`;
     </dialog>
     <section class="touch" aria-label="Touch controls">
       <div class="arrows"><button data-key="KeyW" aria-label="Forward">↑</button><br/><button data-key="KeyA" aria-label="Left">←</button><button data-key="KeyS" aria-label="Backward">↓</button><button data-key="KeyD" aria-label="Right">→</button></div>
-      <div class="actions"><button data-key="Space">Jump</button><button data-edit="0">Break</button><button data-edit="1">Place</button></div>
+      <div class="actions"><button id="touch-pause" type="button">Pause</button><button data-key="Space">Jump</button><button data-edit="0">Break</button><button data-edit="1">Place</button></div>
     </section>
     <footer>
       <div id="palette" aria-label="Block palette">

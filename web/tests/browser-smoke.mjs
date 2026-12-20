@@ -152,6 +152,15 @@ try {
     return [4,12,20].map(offset=>view.getInt32(offset,true));
   })()`);
   const playing=()=>evaluate("document.querySelector('#game').hasAttribute('data-playing')");
+  async function pauseAndResumeTouch(){
+    assert.ok(await evaluate("document.querySelector('#touch-pause')?.getBoundingClientRect().width>0"),'Touch Pause is not visible while playing');
+    await tap('#touch-pause');
+    await retry(async()=>!(await playing()),'Tapping Pause did not open the menu');
+    assert.equal(await evaluate("document.querySelector('#touch-pause').getBoundingClientRect().width"),0);
+    assert.equal(await evaluate("document.querySelector('#intro').hidden"),false);
+    await tap('#enter');
+    await retry(playing,'Tapping the menu button did not resume touch play');
+  }
   const moved=(a,b)=>a[0]!==b[0] || a[1]!==b[1];
   if(landscape){
     assert.equal(await evaluate("matchMedia('(pointer: coarse)').matches"),true);
@@ -170,6 +179,7 @@ try {
     await assertFits('#intro button, .header-actions button, #palette button');
     await tap('#enter');
     await retry(playing,'Landscape touch did not enter play');
+    await pauseAndResumeTouch();
     await assertFits('.touch button, .header-actions button, #palette button');
     const spawn=await position();
     await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[await centerOf('[data-key="KeyW"]')]});
@@ -179,7 +189,7 @@ try {
     await retry(()=>evaluate('innerWidth===740&&innerHeight===390'),'Larger landscape viewport did not resize');
     await assertFits('.touch button, .header-actions button, #palette button');
     assert.deepEqual(failures,[]);
-    console.log('Touch landscape check passed: pause and gameplay buttons fit, and Forward responds to touch.');
+    console.log('Touch landscape check passed: Pause and resume worked, all gameplay buttons fit, and Forward moved the player.');
   }else if(background){
     const hidden=()=>evaluate('document.hidden');
     const touch=(type,touchPoints=[])=>send('Input.dispatchTouchEvent',{type,touchPoints});
@@ -227,6 +237,7 @@ try {
     }
 
     assert.equal(await evaluate("matchMedia('(pointer: coarse)').matches"),false);
+    assert.equal(await evaluate("document.querySelector('#touch-pause')?.getBoundingClientRect().width"),0);
     const frameCounts=()=>evaluate('window.ochreTestFrames');
     await retry(async()=> (await frameCounts()).draws>0,'Opening panel did not render a terrain frame');
     const spawn=await position();
@@ -310,6 +321,7 @@ try {
       intervals_ms:intervals,p50_ms:rank(.5),p95_ms:rank(.95),p99_ms:rank(.99),
     }));
   } else {
+    await pauseAndResumeTouch();
     await retry(()=>evaluate(`(() => {
       const gl=document.querySelector('canvas').getContext('webgl2');
       const width=gl.drawingBufferWidth,height=gl.drawingBufferHeight;

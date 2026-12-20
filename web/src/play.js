@@ -195,6 +195,11 @@ export async function boot(root) {
     if(active)queue();
   }
   const enter=q('#enter');
+  q('#touch-pause').addEventListener('click',()=>{
+    if(!coarse||!active)return;
+    setPlaying(false);
+    enter.focus({preventScroll:true});
+  });
   let touch=null,touchX=0,touchY=0;
   let recoveringTouch=false,resumePress=null;
   function graphicsLost(){
