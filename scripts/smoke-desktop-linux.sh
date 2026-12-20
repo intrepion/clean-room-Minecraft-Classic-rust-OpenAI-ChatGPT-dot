@@ -7,6 +7,13 @@ resize=
 focus=
 input_timing=
 backup=
+require_render_node() {
+  render_node=${1:-}
+  if [[ ! $render_node =~ ^/dev/dri/renderD[0-9]+$ || ! -c $render_node || ! -r $render_node || ! -w $render_node ]]; then
+    echo "Supply an accessible DRM render node, for example /dev/dri/renderD128." >&2
+    exit 2
+  fi
+}
 if [[ ${1:-} == --preview-backup ]]; then
   [[ $# == 3 && -f $2 ]] || { echo "Use --preview-backup FILE before the executable." >&2; exit 2; }
   backup=$(realpath -- "$2")
@@ -15,12 +22,16 @@ elif [[ ${1:-} == --resize ]]; then
   resize=1
   shift
   command -v jq >/dev/null || { echo "Resize mode requires jq." >&2; exit 2; }
-elif [[ ${1:-} == --focus-input || ${1:-} == --input-timing ]]; then
+elif [[ ${1:-} == --focus-input || ${1:-} == --input-timing || ${1:-} == --hardware-gl-input-timing ]]; then
   if [[ $1 == --focus-input ]]; then
     focus=1
     command -v foot >/dev/null || { echo "Focus input mode requires foot." >&2; exit 2; }
   else
     input_timing=1
+    if [[ $1 == --hardware-gl-input-timing ]]; then
+      require_render_node "${2:-}"
+      shift
+    fi
   fi
   shift
   for tool in python3 cc pkg-config; do
@@ -28,11 +39,7 @@ elif [[ ${1:-} == --focus-input || ${1:-} == --input-timing ]]; then
   done
 elif [[ ${1:-} == --report || ${1:-} == --hardware-gl-report ]]; then
   if [[ $1 == --hardware-gl-report ]]; then
-    render_node=${2:-}
-    if [[ ! $render_node =~ ^/dev/dri/renderD[0-9]+$ || ! -c $render_node || ! -r $render_node || ! -w $render_node ]]; then
-      echo "Supply an accessible DRM render node: --hardware-gl-report /dev/dri/renderD128 launches." >&2
-      exit 2
-    fi
+    require_render_node "${2:-}"
     shift
   fi
   report_count=${2:-}
@@ -44,7 +51,7 @@ elif [[ ${1:-} == --report || ${1:-} == --hardware-gl-report ]]; then
   command -v python3 >/dev/null || { echo "Report mode requires Python 3" >&2; exit 2; }
 fi
 if [[ $# != 1 || ! -x $1 || -d $1 ]]; then
-  echo "Usage: $0 [--report launches | --hardware-gl-report NODE launches | --resize | --focus-input | --input-timing | --preview-backup FILE] path/to/release/ochre-desktop" >&2
+  echo "Usage: $0 [--report launches | --hardware-gl-report NODE launches | --resize | --focus-input | --input-timing | --hardware-gl-input-timing NODE | --preview-backup FILE] path/to/release/ochre-desktop" >&2
   exit 2
 fi
 game=$(realpath -- "$1")
@@ -121,7 +128,8 @@ if [[ -n $focus || -n $input_timing ]]; then
   cc -std=c11 -Wall -Wextra -Werror "$(dirname -- "$0")/desktop-smoke-keyboard.c" -o "$work/keyboard" "${keyboard_flags[@]}"
   input_mode=focus
   [[ -z $input_timing ]] || input_mode=timing
-  WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 \
+  [[ -z $render_node ]] || input_mode=hardware-timing
+  env "${game_env[@]}" \
     python3 -I "$(dirname -- "$0")/desktop-focus-input.py" "$input_mode" "$game" "${sockets[0]}" "$work"
 elif [[ -n $resize ]]; then
   WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 "$game" --smoke-resize >"$work/game.log" 2>&1 &

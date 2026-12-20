@@ -144,6 +144,12 @@ impl Launch {
                     result.smoke = true;
                     result.input_timing = true;
                 }
+                #[cfg(all(target_os = "linux", feature = "input-timing"))]
+                Some("--hardware-gl-input-timing") if !result.smoke => {
+                    result.smoke = true;
+                    result.hardware_gl_smoke = true;
+                    result.input_timing = true;
+                }
                 Some("--preview-backup") if result.backup.is_none() => {
                     let path = args.next().ok_or("--preview-backup needs a file path")?;
                     if path.is_empty() || path.to_str().is_some_and(|value| value.starts_with("--"))
@@ -780,6 +786,19 @@ mod tests {
         assert!(!smoke.done());
         smoke.frame(large, large);
         assert!(smoke.done());
+    }
+
+    #[cfg(all(target_os = "linux", feature = "input-timing"))]
+    #[test]
+    fn hardware_input_timing_requires_both_diagnostic_modes() {
+        let launch = Launch::parse([OsString::from("--hardware-gl-input-timing")]).unwrap();
+        assert!(launch.smoke && launch.hardware_gl_smoke && launch.input_timing);
+        let software = Launch::parse([OsString::from("--input-timing")]).unwrap();
+        assert!(software.smoke && software.input_timing && !software.hardware_gl_smoke);
+        for first in ["--smoke", "--smoke-hardware-gl", "--input-timing"] {
+            let conflicting = [first, "--hardware-gl-input-timing"].map(OsString::from);
+            assert!(Launch::parse(conflicting).is_err());
+        }
     }
 
     #[test]
