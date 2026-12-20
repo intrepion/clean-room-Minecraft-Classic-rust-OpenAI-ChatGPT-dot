@@ -199,6 +199,8 @@ export async function boot(root) {
     }
     const camera=new Float32Array(memory(),api.camera_ptr(),6);
     if(dirty||camera.some((value,i)=>value!==lastCamera[i])){
+      // An older cached WASM can still play while the offline bundle updates.
+      root.toggleAttribute('data-break-target',Boolean(api.game_has_break_target?.()));
       lastCamera.set(camera);
       const eye=camera.subarray(0,3),forward=unit(camera.subarray(3,6));
       const right=unit(cross([0,1,0],forward)),up=cross(forward,right);

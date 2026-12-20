@@ -184,7 +184,12 @@ impl Game {
         [x, y, z, a, b, c].map(|n| n as f32 / S as f32)
     }
 
-    pub fn edit(&mut self, action: Edit) -> bool {
+    /// Whether the crosshair reaches a block above the protected bottom layer.
+    pub fn has_break_target(&self) -> bool {
+        self.edit_hit().is_some_and(|(target, _)| target[1] > 0)
+    }
+
+    fn edit_hit(&self) -> Option<([i32; 3], [i32; 3])> {
         let o = add(self.p, [0, EYE, 0]);
         let d = self.direction();
         let mut previous = cell(o);
@@ -194,26 +199,33 @@ impl Game {
                 continue;
             }
             if matches!(self.voxel(target), 1..=5) {
-                let (q, value) = match action {
-                    Edit::Break if target[1] > 0 => (target, 0),
-                    Edit::Break => return false,
-                    Edit::Place(b) => (previous, b as u8),
-                };
-                let Some(i) = index(q) else {
-                    return false;
-                };
-                let old = self.voxels[i];
-                self.voxels[i] = value;
-                if self.collides(self.p) {
-                    self.voxels[i] = old;
-                    return false;
-                }
-                self.revision = self.revision.wrapping_add(1);
-                return true;
+                return Some((target, previous));
             }
             previous = target;
         }
-        false
+        None
+    }
+
+    pub fn edit(&mut self, action: Edit) -> bool {
+        let Some((target, previous)) = self.edit_hit() else {
+            return false;
+        };
+        let (q, value) = match action {
+            Edit::Break if target[1] > 0 => (target, 0),
+            Edit::Break => return false,
+            Edit::Place(b) => (previous, b as u8),
+        };
+        let Some(i) = index(q) else {
+            return false;
+        };
+        let old = self.voxels[i];
+        self.voxels[i] = value;
+        if self.collides(self.p) {
+            self.voxels[i] = old;
+            return false;
+        }
+        self.revision = self.revision.wrapping_add(1);
+        true
     }
 
     pub fn revision(&self) -> u32 {
@@ -499,6 +511,34 @@ mod tests {
     }
 
     #[test]
+    fn break_target_matches_the_first_editable_voxel_without_mutating() {
+        let mut g = Game::new(0);
+        g.voxels.fill(0);
+        g.p = [10 * S + S / 2, S, 10 * S + S / 2];
+        g.pitch = 0;
+        for (z, block) in [(13, Block::Clay), (15, Block::Ochre)] {
+            g.voxels[index([10, 2, z]).unwrap()] = block as u8;
+        }
+        let before = g.save();
+        let revision = g.revision();
+        assert!(g.has_break_target());
+        assert_eq!(g.save(), before);
+        assert_eq!(g.revision(), revision);
+        assert!(g.edit(Edit::Break));
+        assert_eq!(g.voxel([10, 2, 13]), 0);
+        assert!(g.has_break_target());
+        assert!(g.edit(Edit::Break));
+        assert_eq!(g.voxel([10, 2, 15]), 0);
+        assert!(!g.has_break_target());
+        g.voxels[index([10, 2, 18]).unwrap()] = Block::Clay as u8;
+        assert!(
+            !g.has_break_target(),
+            "solid terrain beyond reach is not a target"
+        );
+        assert!(!g.edit(Edit::Break));
+    }
+
+    #[test]
     fn protected_floor_and_blocked_placement_are_no_ops() {
         let mut g = Game::new(0);
         g.voxels.fill(0);
@@ -507,6 +547,7 @@ mod tests {
         g.pitch = -995;
         let before = g.save();
         let revision = g.revision();
+        assert!(!g.has_break_target());
         assert!(!g.edit(Edit::Break), "the bottom layer is protected");
         assert!(
             !g.edit(Edit::Place(Block::Ochre)),

@@ -82,6 +82,10 @@ pub extern "C" fn game_edit(action: i32, block: i32) -> i32 {
     })
 }
 #[unsafe(no_mangle)]
+pub extern "C" fn game_has_break_target() -> i32 {
+    with(|h| i32::from(h.game.has_break_target()))
+}
+#[unsafe(no_mangle)]
 pub extern "C" fn mesh_ptr() -> *const f32 {
     with(|h| {
         h.ensure_mesh();
@@ -170,7 +174,11 @@ mod tests {
         assert!(!camera_ptr().is_null());
         game_tick(0, 0, 0);
         assert_eq!(before, mesh_revision());
-        game_look(0, 500);
+        game_look(0, -500);
+        assert_eq!(game_has_break_target(), 0);
+        game_look(0, 1000);
+        assert_eq!(game_has_break_target(), 1);
+        assert_eq!(mesh_revision(), before);
         assert_eq!(game_edit(1, 7), 0);
         assert_eq!(game_edit(0, 0), 1);
         assert_ne!(before, mesh_revision());
