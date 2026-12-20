@@ -43,12 +43,15 @@ final class LifecycleUITests: XCTestCase {
             backup.tap()
             let inGame = app.buttons["Cancel"].firstMatch
             let inFiles = files.buttons["Cancel"].firstMatch
-            if inGame.waitForExistence(timeout: 6) && inGame.isHittable {
+            // The remote Files UI can start significantly later than the tap
+            // on a cold hosted simulator. Check its actual process first.
+            if inFiles.waitForExistence(timeout: 25) && inFiles.isHittable {
+                inFiles.tap()
+            } else if inGame.waitForExistence(timeout: 8) && inGame.isHittable {
                 inGame.tap()
             } else {
-                XCTAssertTrue(inFiles.waitForExistence(timeout: 6), "Files picker did not expose Cancel.")
-                XCTAssertTrue(inFiles.isHittable)
-                inFiles.tap()
+                XCTFail("Files picker never exposed a tappable Cancel button.")
+                return
             }
             for _ in 0..<40 {
                 if backup.isHittable { break }
