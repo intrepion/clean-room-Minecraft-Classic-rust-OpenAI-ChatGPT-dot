@@ -11,11 +11,13 @@ import {launchChromium} from './chromium-launch.mjs';
 const pacing=process.argv.includes('--draw-pacing');
 const visual=process.argv.includes('--visual-reference');
 const printReference=process.argv.includes('--print-visual-reference');
-if(Number(pacing)+Number(visual)+Number(printReference)>1) throw new Error('Select one specialized browser check');
+const desktop=process.argv.includes('--desktop-controls');
+const specialized=[pacing,visual,printReference,desktop].some(Boolean);
+if([pacing,visual,printReference,desktop].filter(Boolean).length>1) throw new Error('Select one specialized browser check');
 const nativePath=process.env.TEST_NATIVE_BACKUP;
-if(nativePath && (pacing||visual||printReference)) throw new Error('Choose native backup or a specialized browser mode');
+if(nativePath && specialized) throw new Error('Choose native backup or a specialized browser mode');
 const base=process.env.TEST_URL || 'http://127.0.0.1:4321/';
-if((pacing||visual||printReference||nativePath) && !['http://127.0.0.1','http://localhost'].some(host=>new URL(base).origin.replace(/:[0-9]+$/,'')===host))
+if((specialized||nativePath) && !['http://127.0.0.1','http://localhost'].some(host=>new URL(base).origin.replace(/:[0-9]+$/,'')===host))
   throw new Error('Specialized browser checks require a loopback preview URL');
 const nativeBackup=nativePath ? await readFile(resolve(nativePath)) : null;
 if(nativeBackup && (nativeBackup.length!==55324 || nativeBackup.toString('ascii',0,4)!=='OCR1'))
@@ -110,14 +112,68 @@ try {
       return originalGetContext.call(this,type,type==='webgl2'?{...options,preserveDrawingBuffer:true}:options);
     };
   `});
-  await send('Emulation.setTouchEmulationEnabled',{enabled:true});
-  await send('Emulation.setDeviceMetricsOverride',{width:390,height:740,deviceScaleFactor:1,mobile:true});
+  if(!desktop) await send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await send('Emulation.setDeviceMetricsOverride',desktop
+    ? {width:1000,height:680,deviceScaleFactor:1,mobile:false}
+    : {width:390,height:740,deviceScaleFactor:1,mobile:true});
   await send('Page.navigate',{url:base});
   try {await retry(ready,'Game did not boot');} catch(e){throw new Error((await evaluate("document.querySelector('#status')?.textContent"))||e.message,{cause:e});}
   assert.equal(await evaluate('document.title'), 'Ochre Reach · Island Workshop');
   assert.equal(await evaluate("document.querySelector('#save').getBoundingClientRect().right <= innerWidth"),true);
   assert.equal(await evaluate("document.querySelector('canvas').getContext('webgl2').getError()"),0);
-  if(visual||printReference){
+  if(desktop){
+    const locked=()=>evaluate("document.pointerLockElement===document.querySelector('canvas')");
+    const playing=()=>evaluate("document.querySelector('#game').hasAttribute('data-playing')");
+    const key=(type,code)=>send('Input.dispatchKeyEvent',{type,code,key:code.at(-1).toLowerCase()});
+    const position=()=>evaluate(`(() => {
+      document.querySelector('#save').click();
+      const raw=atob(localStorage.getItem('ochre-reach:world:v1'));
+      const view=new DataView(Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer);
+      return [4,12,20].map(offset=>view.getInt32(offset,true));
+    })()`);
+    const button=await evaluate(`(() => {
+      const r=document.querySelector('#enter').getBoundingClientRect();
+      return {x:r.x+r.width/2,y:r.y+r.height/2};
+    })()`);
+    async function enter(){
+      await send('Input.dispatchMouseEvent',{type:'mouseMoved',...button});
+      for(const type of ['mousePressed','mouseReleased'])
+        await send('Input.dispatchMouseEvent',{type,...button,button:'left',clickCount:1});
+      await retry(async()=>await locked() && await playing(),'Mouse click did not capture pointer and start play');
+    }
+    function moved(a,b){return a[0]!==b[0] || a[1]!==b[1];}
+
+    assert.equal(await evaluate("matchMedia('(pointer: coarse)').matches"),false);
+    const spawn=await position();
+    await enter();
+    await key('keyDown','KeyW');
+    await retry(async()=>moved(await position(),spawn),'W did not move the player under real pointer lock');
+    await key('keyUp','KeyW');
+    await wait(150);
+    const released=await position();
+    await wait(150);
+    assert.deepEqual(await position(),released,'Movement continued after W release');
+
+    await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:button.x+35,y:button.y});
+    await retry(async()=> (await position())[2]!==released[2],'Mouse move did not change the camera yaw');
+    await key('keyDown','KeyW');
+    await wait(150);
+    // Invoke the browser's real exit API; this does not test the physical Escape key.
+    await evaluate('document.exitPointerLock()');
+    await retry(async()=>!(await locked()) && !(await playing()),'Pointer release did not pause the game');
+    const paused=await position();
+    await wait(150);
+    assert.deepEqual(await position(),paused,'Movement continued after pointer release');
+    await enter();
+    await wait(150);
+    assert.deepEqual(await position(),paused,'Held movement leaked into resumed play');
+    await key('keyUp','KeyW');
+    await key('keyDown','KeyW');
+    await retry(async()=>moved(await position(),paused),'Fresh W did not move after recapturing mouse');
+    await key('keyUp','KeyW');
+    assert.deepEqual(failures,[]);
+    console.log('Browser desktop controls passed: pointer lock, keyboard move/release, mouse look, pause and fresh input.');
+  } else if(visual||printReference){
     // Sample before entering the island so physics have not advanced.
     const scene=await retry(()=>evaluate(`(${captureScene.toString()})()`),'Spawn view did not render');
     assert.deepEqual(failures,[]);
