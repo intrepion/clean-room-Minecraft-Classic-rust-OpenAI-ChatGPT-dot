@@ -615,7 +615,38 @@ def main(mode, game, socket, work):
         keyboard_data.mkdir()
         save = keyboard_data / "Ochre Reach/island.save"
         position = None
-        app, _ = open_game(env={**game_env, "XDG_DATA_HOME": str(keyboard_data)})
+        app, keyboard_app_id = open_game(env={**game_env, "XDG_DATA_HOME": str(keyboard_data)})
+        check_hud = os.environ.get("OCHRE_TEST_TARGET_HUD") == "1"
+
+        if check_hud:
+            if not all(r["success"] for r in sway(f"[con_id={keyboard_app_id}] fullscreen enable")):
+                raise RuntimeError("Could not fullscreen the test game on the private output")
+            wait_for(lambda: next((True for n in views(sway("-t", "get_tree"))
+                                   if n["id"] == keyboard_app_id and n.get("focused")
+                                   and n["rect"] == {"x": 0, "y": 0, "width": 1280, "height": 720}), None),
+                     "exact fullscreen test window")
+
+        def ring_visible():
+            # Read only a tiny crop of the private headless output into memory.
+            ppm = subprocess.check_output(["grim", "-s", "1", "-g", "624,344 32x32",
+                                           "-t", "ppm", "-"], timeout=3)
+            header = re.match(rb"P6\s+32\s+32\s+255\n", ppm)
+            if not header or len(ppm) - header.end() != 32 * 32 * 3:
+                raise RuntimeError("Unexpected private reticle crop format")
+            gold, outer_dark = [0] * 4, [0] * 4
+            for y in range(32):
+                for x in range(32):
+                    radius_squared = (x - 15.5)**2 + (y - 15.5)**2
+                    i = header.end() + (y * 32 + x) * 3
+                    red, green, blue = ppm[i:i+3]
+                    quadrant = 2*(y >= 16) + (x >= 16)
+                    if 84 <= radius_squared <= 116:
+                        if red >= 248 and 185 <= green <= 232 and 72 <= blue <= 162:
+                            gold[quadrant] += 1
+                    if 124 <= radius_squared <= 142 and max(red, green, blue) < 65:
+                        outer_dark[quadrant] += 1
+            return all(g >= 12 and d >= 8 for g, d in zip(gold, outer_dark, strict=True))
+
 
         def keyboard_snapshot(label):
             send("s")
@@ -636,6 +667,15 @@ def main(mode, game, socket, work):
         time.sleep(0.2)
         if keyboard_snapshot("after aim release")[20:28] != aimed[20:28]:
             raise RuntimeError("Aim continued after key release")
+        if check_hud:
+            wait_for(lambda: ring_visible() or None, "bright target ring in all four quadrants")
+            send("e")
+            wait_for(lambda: not ring_visible() or None, "pause panel without the target ring")
+            send("r")
+            wait_for(lambda: ring_visible() or None, "target ring after explicit resume")
+            after_hud = keyboard_snapshot("after reticle render and pause")
+            if after_hud[20:] != aimed[20:]:
+                raise RuntimeError("Rendering the aiming cue changed angle or voxel data")
         send("f")
         broken = keyboard_snapshot("after F break")
         index = removed_voxel(aimed[28:], broken[28:])
@@ -645,6 +685,14 @@ def main(mode, game, socket, work):
         expected[index] = 4  # Timber, selected using the actual 4 key.
         if placed[28:] != expected:
             raise RuntimeError("G did not fill the removed voxel with the selected material")
+        if check_hud:
+            send("i")
+            time.sleep(1.6)
+            send("I")
+            sky = keyboard_snapshot("aimed up at the sky")
+            if struct.unpack_from("<i", sky, 24)[0] < 350 or ring_visible():
+                raise RuntimeError("Verified sky aim did not clear the ring")
+            print("desktop target HUD: bright ring on breakable block, absent on pause and sky, exact edit passed")
         close_game(app)
         finish_keyboard()
         print("desktop keyboard building: aimed, stopped on release, and broke and placed the same voxel without pointer input")

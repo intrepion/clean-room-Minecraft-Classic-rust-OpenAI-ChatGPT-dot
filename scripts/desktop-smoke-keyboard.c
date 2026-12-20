@@ -117,6 +117,8 @@ int main(int argc, char **argv) {
         case 'w': key(keyboard, KEY_W, 1); break;
         case 'j': key(keyboard, KEY_J, 1); break;
         case 'J': key(keyboard, KEY_J, 0); break;
+        case 'i': key(keyboard, KEY_I, 1); break;
+        case 'I': key(keyboard, KEY_I, 0); break;
         case 'k': key(keyboard, KEY_K, 1); break;
         case 'K': key(keyboard, KEY_K, 0); break;
         case 'f': key(keyboard, KEY_F, 1); key(keyboard, KEY_F, 0); break;
