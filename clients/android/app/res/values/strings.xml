@@ -5,6 +5,9 @@
     <string name="crosshair" translatable="false">+</string>
     <string name="jump">Jump</string>
     <string name="break_block">Break</string>
+    <string name="break_target_in_reach">Block in reach</string>
+    <string name="break_target_missing">No breakable block in reach</string>
+    <string name="break_state_label">%1$s, %2$s</string>
     <string name="place_block">Place</string>
     <string name="save_preserved">The existing island could not be read. Temporary play will not overwrite it.</string>
     <string name="save_failed">The island could not be saved. It will try again next time you leave.</string>

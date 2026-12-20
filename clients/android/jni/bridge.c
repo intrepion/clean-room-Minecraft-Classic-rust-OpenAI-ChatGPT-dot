@@ -57,6 +57,12 @@ JNIEXPORT jboolean JNICALL JNI_METHOD(edit)(JNIEnv *env, jobject self, jlong han
     return ochre_game_edit(game(handle), (uint8_t)code) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL JNI_METHOD(hasBreakTarget)(JNIEnv *env, jobject self, jlong handle) {
+    (void)env;
+    (void)self;
+    return ochre_game_has_break_target(game(handle)) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jint JNICALL JNI_METHOD(saveSize)(JNIEnv *env, jobject self) {
     (void)env;
     (void)self;

@@ -1,6 +1,8 @@
 package com.intrepion.ochrereach
 
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 
 private fun checkTerrainInput() {
@@ -27,6 +29,34 @@ private fun checkTerrainInput() {
     }
     // The renderer's buffer owns its bytes even after the Rust session ends.
     check(retained[0].isFinite())
+}
+
+private fun checkStationaryBreakTargets() {
+    val fixture = IslandSession.new(0).use { it.snapshot() }
+    fixture.fill(0, fromIndex = 28)
+    val pose = ByteBuffer.wrap(fixture).order(ByteOrder.LITTLE_ENDIAN)
+    pose.putInt(4, 10 * 1024 + 512)
+    pose.putInt(8, 1024)
+    pose.putInt(12, 10 * 1024 + 512)
+    pose.putInt(20, 0)
+    pose.putInt(24, 0)
+    val near = 28 + (2 * 48 + 13) * 48 + 10
+    val far = 28 + (2 * 48 + 15) * 48 + 10
+    fixture[near] = IslandSession.Edit.CLAY.code.toByte()
+    fixture[far] = IslandSession.Edit.OCHRE.code.toByte()
+    IslandSession.restore(fixture).use { island ->
+        val poseBefore = FloatArray(6).also(island::camera)
+        check(island.hasBreakTarget() && island.snapshot().contentEquals(fixture))
+        check(island.edit(IslandSession.Edit.BREAK))
+        val afterNear = fixture.copyOf().apply { this[near] = 0 }
+        check(island.hasBreakTarget() && island.snapshot().contentEquals(afterNear))
+        check(island.edit(IslandSession.Edit.BREAK))
+        val afterFar = afterNear.copyOf().apply { this[far] = 0 }
+        check(!island.hasBreakTarget() && island.snapshot().contentEquals(afterFar))
+        check(!island.edit(IslandSession.Edit.BREAK))
+        check(FloatArray(6).also(island::camera).contentEquals(poseBefore))
+        check(island.snapshot().contentEquals(afterFar))
+    }
 }
 
 private fun checkTouchNavigation() {
@@ -157,6 +187,7 @@ fun main() {
     checkLocalStorage()
     checkJumpAndEdits()
     checkTouchNavigation()
+    checkStationaryBreakTargets()
     checkTerrainInput()
     val snapshot = IslandSession.new(87).use { island ->
         repeat(600) { tick ->
