@@ -985,6 +985,35 @@ mod tests {
     }
 
     #[test]
+    fn backup_commands_reject_directories_and_preserve_blocking_files() -> io::Result<()> {
+        let folder = TestFolder::new()?;
+        let source_dir = folder.0.join("not an archive.ocr");
+        fs::create_dir(&source_dir)?;
+        let blocked_parent = folder.0.join("not a folder");
+        let output = blocked_parent.join("island.save");
+        for action in [restore_backup, export_backup] {
+            assert_eq!(
+                action(&source_dir, &output).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput
+            );
+        }
+        assert!(!blocked_parent.exists());
+
+        let valid = folder.0.join("valid.ocr");
+        let bytes = Game::new(87).save();
+        fs::write(&valid, &bytes)?;
+        fs::write(&blocked_parent, b"keep this file")?;
+        for action in [restore_backup, export_backup] {
+            assert!(action(&valid, &output).is_err());
+            assert!(!output.exists());
+        }
+        assert_eq!(fs::read(&blocked_parent)?, b"keep this file");
+        assert_eq!(fs::read(&valid)?, bytes);
+        assert_eq!(fs::read_dir(&folder.0)?.count(), 3);
+        Ok(())
+    }
+
+    #[test]
     fn export_is_a_standalone_command() {
         let flags = ["--export-backup", "my island.ocr"].map(OsString::from);
         let launch = Launch::parse(flags).unwrap();
