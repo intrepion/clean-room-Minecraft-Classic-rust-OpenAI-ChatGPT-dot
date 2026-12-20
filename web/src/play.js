@@ -30,6 +30,7 @@ const unit = v => v.map(x=>x/(Math.hypot(...v)||1));
 const saveKey = 'ochre-reach:world:v1';
 const recoveryKey = saveKey + ':unreadable';
 const soundKey = 'ochre-reach:edit-sounds:v1';
+const sensitivityKey = 'ochre-reach:mouse-sensitivity:v1';
 const fixedStep = 1000 / 60;
 const keyboardLookStep=8;
 const lookKeys=new Set(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown']);
@@ -153,6 +154,21 @@ export async function boot(root) {
     catch { /* The current session still honors the button. */ }
   }
   sound.addEventListener('click',toggleSound);
+  const sensitivityControl=q('#mouse-sensitivity');
+  function mouseScale(value){
+    return value==='0.5'?0.5:value==='2'?2:1;
+  }
+  let sensitivity=1,mouseX=0,mouseY=0;
+  try { sensitivity=mouseScale(localStorage.getItem(sensitivityKey)); }
+  catch { /* Preferences must not prevent play. */ }
+  sensitivityControl.value=String(sensitivity);
+  sensitivityControl.addEventListener('change',()=>{
+    sensitivity=mouseScale(sensitivityControl.value);
+    sensitivityControl.value=String(sensitivity);
+    mouseX=mouseY=0;
+    try {localStorage.setItem(sensitivityKey,String(sensitivity));}
+    catch { /* The current session still uses the new speed. */ }
+  });
   const coarse=matchMedia('(pointer: coarse)').matches;
   const keys=new Set();
   let active=false, block=1, previous=0, lag=0, count=0, seen=-1, scheduled=0, dirty=true, dx=0,dy=0, jump=false;
@@ -160,7 +176,7 @@ export async function boot(root) {
     active=value&&!!uniforms;
     root.toggleAttribute('data-playing',active);
     q('#intro').hidden=active;
-    if (!active) {keys.clear();previous=0;lag=0;dx=dy=0;jump=false;touch=null;}
+    if (!active) {keys.clear();previous=0;lag=0;dx=dy=mouseX=mouseY=0;jump=false;touch=null;}
     queue();
   }
   function select(value){
@@ -179,8 +195,10 @@ export async function boot(root) {
       lag=Math.min(lag+(previous? now-previous:0),fixedStep*5);
       for(;lag>=fixedStep;lag-=fixedStep){
         const x=+keys.has('KeyD')-+keys.has('KeyA'),z=+keys.has('KeyW')-+keys.has('KeyS');
-        const lookX=dx+keyboardLookStep*(+keys.has('ArrowRight')-+keys.has('ArrowLeft'));
-        const lookY=dy+keyboardLookStep*(+keys.has('ArrowDown')-+keys.has('ArrowUp'));
+        const mx=Math.trunc(mouseX),my=Math.trunc(mouseY);
+        mouseX-=mx;mouseY-=my;
+        const lookX=dx+mx+keyboardLookStep*(+keys.has('ArrowRight')-+keys.has('ArrowLeft'));
+        const lookY=dy+my+keyboardLookStep*(+keys.has('ArrowDown')-+keys.has('ArrowUp'));
         if(lookX||lookY)api.game_look(lookX,lookY);
         dx=dy=0;
         api.game_tick(x,z,+jump);
@@ -362,7 +380,7 @@ export async function boot(root) {
     if(e.code==='Escape'&&coarse)setPlaying(false);
   });
   window.addEventListener('keyup',e=>keys.delete(e.code));
-  window.addEventListener('blur',()=>{keys.clear(); dx=dy=0;jump=false;});
+  window.addEventListener('blur',()=>{keys.clear(); dx=dy=mouseX=mouseY=0;jump=false;});
   document.addEventListener('visibilitychange',()=>{
     previous=0;lag=0;
     if(document.hidden){
@@ -380,7 +398,7 @@ export async function boot(root) {
   canvas.addEventListener('pointermove',e=>{
     if(!active || (coarse && e.pointerId!==touch))return;
     if(e.pointerType==='touch'){dx+=Math.round(e.clientX-touchX);dy+=Math.round(e.clientY-touchY);touchX=e.clientX;touchY=e.clientY;}
-    else {dx+=Math.round(e.movementX);dy+=Math.round(e.movementY);}
+    else {mouseX+=Math.round(e.movementX)*sensitivity;mouseY+=Math.round(e.movementY)*sensitivity;}
   });
   for(const evt of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(evt,e=>{if(e.pointerId===touch)touch=null;});
   for(const button of root.querySelectorAll('[data-key]')){

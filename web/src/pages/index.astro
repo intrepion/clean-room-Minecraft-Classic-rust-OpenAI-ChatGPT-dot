@@ -30,6 +30,14 @@ const wasm = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/game.wasm`;
       <button id="enter" type="button" disabled>Enter the island</button>
       <button id="restore" type="button" disabled>Restore backup</button>
       <input id="restore-file" type="file" accept=".ocr,.save,application/octet-stream" hidden />
+      <label class="mouse-setting" for="mouse-sensitivity">
+        Mouse sensitivity
+        <select id="mouse-sensitivity">
+          <option value="0.5">Slow</option>
+          <option value="1" selected>Normal</option>
+          <option value="2">Fast</option>
+        </select>
+      </label>
       <p class="controls">WASD to move · Mouse or arrows to look · Space to jump<br />Left click or F to break · Right click or G to place<br />Letter keys use QWERTY positions</p>
     </section>
     <dialog id="restore-dialog" aria-labelledby="restore-title">

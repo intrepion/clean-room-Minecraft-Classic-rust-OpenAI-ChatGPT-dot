@@ -25,3 +25,8 @@ header,footer{position:absolute;left:0;right:0;display:flex;align-items:center;j
 
 /* Ring as well as color distinguishes a reachable block from empty sky. */
 #game[data-break-target] .crosshair::after{content:"";position:absolute;inset:0 -4px;border:1px solid #f6d38b;border-radius:50%}
+
+.mouse-setting{display:flex;align-items:center;justify-content:center;gap:.5rem;margin-top:.8rem;font-size:.82rem}
+.mouse-setting select{font:inherit;color:inherit;background:#122d2a;border:1px solid #f6e0a570;border-radius:.4rem;padding:.3rem}
+.mouse-setting select:focus-visible{outline:2px solid #e9c67e}
+@media(pointer:coarse){.mouse-setting{display:none}}
