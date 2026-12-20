@@ -107,7 +107,13 @@ struct Replay {
         input.tick(game)
         guard game.camera().position.y == ground else { throw CheckFailure.unexpectedResult }
 
-        game.look(dx: 0, dy: 600)
+        game.look(dx: 0, dy: -600)
+        guard !game.hasBreakTarget else { throw CheckFailure.unexpectedResult }
+        game.look(dx: 0, dy: 1200)
+        let aimed = try game.snapshot()
+        guard game.hasBreakTarget, try game.snapshot() == aimed else {
+            throw CheckFailure.unexpectedResult
+        }
         let oldMesh = game.terrainVertices()
         guard game.withTerrainVertices({ Array($0) }) == oldMesh,
               game.edit(.breakBlock),
@@ -133,7 +139,7 @@ struct Replay {
         }
         before[target] = IslandSession.Edit.clay.rawValue
         let world = try IslandSession(snapshot: before)
-        guard world.edit(.breakBlock) else { throw CheckFailure.unexpectedResult }
+        guard world.hasBreakTarget, world.edit(.breakBlock) else { throw CheckFailure.unexpectedResult }
         for _ in 0..<120 { world.tick(lateral: 0, forward: 0, jump: false) }
         let broken = try world.snapshot()
         var expectedBroken = before

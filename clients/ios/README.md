@@ -33,7 +33,8 @@ Drag on the lower-left pad to walk and release to stop. Drag on the right
 half of the screen to look around. Movement advances the Rust simulation at
 60 Hz and caps catch-up at five ticks. Metal redraws on camera changes,
 reusing the terrain buffer while walking and looking. Tap Jump to hop. Aim
-with the center crosshair, then tap Break or Place (ochre). A successful edit
+with the center crosshair, then tap Break or Place (ochre). A gold ring marks
+a breakable block in reach. The Break button exposes the same status to VoiceOver. A successful edit
 uploads the updated Rust mesh directly, without making a second Swift vertex
 array. It compiles the
 small shader at launch for bring-up; move to a bundled Metal library before

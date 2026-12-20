@@ -44,6 +44,8 @@ void ochre_game_tick(OchreGame *game, int32_t lateral, int32_t forward, bool jum
 void ochre_game_look(OchreGame *game, int32_t dx, int32_t dy);
 /* Returns false for no change, including unknown edit values. */
 bool ochre_game_edit(OchreGame *game, uint8_t edit);
+/* Read-only query: false for a null handle or no breakable block in reach. */
+bool ochre_game_has_break_target(const OchreGame *game);
 OchreCamera ochre_game_camera(OchreGame *game);
 OchreMesh ochre_game_mesh(OchreGame *game);
 size_t ochre_game_save_size(void);

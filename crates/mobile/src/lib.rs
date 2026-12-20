@@ -105,6 +105,13 @@ pub unsafe extern "C" fn ochre_game_edit(game: *mut OchreGame, value: u8) -> boo
 }
 
 /// # Safety
+/// A non-null handle must be live and not concurrently mutated during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ochre_game_has_break_target(game: *const OchreGame) -> bool {
+    unsafe { game.as_ref() }.is_some_and(|state| state.game.has_break_target())
+}
+
+/// # Safety
 /// A non-null handle must be live and exclusively accessible during the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ochre_game_camera(game: *mut OchreGame) -> OchreCamera {
@@ -219,6 +226,8 @@ mod tests {
             direct.tick(1, -1, true);
             ochre_game_look(handle, 0, 400);
             direct.look(0, 400);
+            assert!(ochre_game_has_break_target(handle));
+            assert_eq!(ochre_game_mesh(handle).data, first.data);
             assert!(!ochre_game_edit(handle, 99));
             assert!(ochre_game_edit(handle, 0));
             assert!(direct.edit(Edit::Break));
@@ -242,6 +251,7 @@ mod tests {
             ochre_game_tick(nil, 0, 0, false);
             ochre_game_look(nil, 0, 0);
             assert!(!ochre_game_edit(nil, 0));
+            assert!(!ochre_game_has_break_target(nil));
             assert_eq!(ochre_game_camera(nil).y, 0.0);
             assert!(ochre_game_mesh(nil).data.is_null());
             let mut out = vec![0; SAVE_BYTES];
