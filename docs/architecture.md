@@ -120,6 +120,26 @@ size in order and exit cleanly, without creating a save. No keyboard,
 real desktop, or screenshots are used. This checks compositor resize and
 presentation via software GL, not visual clipping or a physical display.
 
+### Isolated desktop focus and movement check
+
+On Linux with the same private Sway setup, plus Foot, Python 3, a C
+compiler, pkg-config, and Wayland client/xkbcommon development files:
+
+```sh
+cargo build --locked --release -p ochre-desktop
+./scripts/smoke-desktop-linux.sh --focus-input target/release/ochre-desktop
+```
+
+An evdev-mapped virtual keyboard drives only the private Wayland seat
+and keeps W held while focus moves to a disposable window and back.
+F5 saves in a temporary data directory let the check compare player
+position before loss of focus, after return, after explicit resume,
+and after a fresh press and release. It checks real Linux focus and
+keyboard events with an uninstrumented build, not physical hardware,
+Windows, macOS, graphics quality, or any visible desktop. Nothing
+from the player's normal session is read. The test adds no game
+dependencies and is opt-in rather than a new CI gate.
+
 ### Diagnosing Chromium startup
 
 The browser harness reports the process exit or missing DevTools endpoint,

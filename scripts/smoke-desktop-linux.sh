@@ -3,6 +3,7 @@
 set -euo pipefail
 report_count=
 resize=
+focus=
 backup=
 if [[ ${1:-} == --preview-backup ]]; then
   [[ $# == 3 && -f $2 ]] || { echo "Use --preview-backup FILE before the executable." >&2; exit 2; }
@@ -12,6 +13,12 @@ elif [[ ${1:-} == --resize ]]; then
   resize=1
   shift
   command -v jq >/dev/null || { echo "Resize mode requires jq." >&2; exit 2; }
+elif [[ ${1:-} == --focus-input ]]; then
+  focus=1
+  shift
+  for tool in python3 foot cc pkg-config; do
+    command -v "$tool" >/dev/null || { echo "Focus input mode requires $tool." >&2; exit 2; }
+  done
 elif [[ ${1:-} == --report ]]; then
   report_count=${2:-}
   if [[ ! $report_count =~ ^([1-9]|[12][0-9]|30)$ ]]; then
@@ -22,7 +29,7 @@ elif [[ ${1:-} == --report ]]; then
   command -v python3 >/dev/null || { echo "Report mode requires Python 3" >&2; exit 2; }
 fi
 if [[ $# != 1 || ! -x $1 || -d $1 ]]; then
-  echo "Usage: $0 [--report launches | --resize | --preview-backup FILE] path/to/release/ochre-desktop" >&2
+  echo "Usage: $0 [--report launches | --resize | --focus-input | --preview-backup FILE] path/to/release/ochre-desktop" >&2
   exit 2
 fi
 game=$(realpath -- "$1")
@@ -45,7 +52,7 @@ cleanup() {
     wait "$compositor" 2>/dev/null || :
   fi
   if (( status != 0 )); then
-    for log in game compositor; do
+    for log in game compositor input-helper; do
       if [[ -f $work/$log.log ]]; then
         echo "--- $log ---" >&2
         tail -n 60 "$work/$log.log" >&2
@@ -86,7 +93,12 @@ for ((i=0; i<100; i++)); do
 done
 [[ -n ${WAYLAND_DISPLAY:-} ]] || { echo "Private Wayland compositor did not become ready" >&2; exit 1; }
 
-if [[ -n $resize ]]; then
+if [[ -n $focus ]]; then
+  read -ra keyboard_flags <<<"$(pkg-config --cflags --libs wayland-client xkbcommon)"
+  cc -std=c11 -Wall -Wextra -Werror "$(dirname -- "$0")/desktop-smoke-keyboard.c" -o "$work/keyboard" "${keyboard_flags[@]}"
+  WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 \
+    python3 -I "$(dirname -- "$0")/desktop-focus-input.py" "$game" "${sockets[0]}" "$work"
+elif [[ -n $resize ]]; then
   WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 "$game" --smoke-resize >"$work/game.log" 2>&1 &
   game_pid=$!
   await_log() {
@@ -126,7 +138,7 @@ else
     exit 1
   fi
 fi
-if [[ -n $(find "$XDG_DATA_HOME" -mindepth 1 -print -quit) ]]; then
+if [[ -z $focus && -n $(find "$XDG_DATA_HOME" -mindepth 1 -print -quit) ]]; then
   echo "Smoke unexpectedly wrote to the game data directory" >&2
   exit 1
 fi
@@ -134,6 +146,6 @@ fi
 if [[ -n $report_count ]]; then
   WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 \
     python3 -I "$(dirname -- "$0")/desktop-launch-report.py" "$game" "$report_count"
-elif [[ -z $resize ]]; then
+elif [[ -z $resize && -z $focus ]]; then
   echo "desktop smoke: presented one frame"
 fi
