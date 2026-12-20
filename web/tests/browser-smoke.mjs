@@ -310,10 +310,51 @@ try {
     await wait(150);
     assert.deepEqual(await position(),released,'Movement continued after W release');
 
+    const arrow=(type,code)=>send('Input.dispatchKeyEvent',{type,code,key:code,
+      windowsVirtualKeyCode:{ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40}[code]});
+    const aim=()=>savedPose([20,24]);
+    const startAim=await aim();
+    await arrow('keyDown','ArrowRight');
+    await retry(async()=> (await aim())[0]!==startAim[0],'Right arrow did not turn the camera');
+    await arrow('keyUp','ArrowRight');
+    await wait(100);
+    const aimed=await aim();
+    await wait(150);
+    assert.deepEqual(await aim(),aimed,'Camera continued turning after arrow release');
+    await arrow('keyDown','ArrowDown');
+    await retry(async()=> (await aim())[1]<=-850,'Down arrow did not tilt toward the ground');
+    await arrow('keyUp','ArrowDown');
+    const voxels=async()=>{
+      await aim();
+      return evaluate("atob(localStorage.getItem('ochre-reach:world:v1')).slice(28)");
+    };
+    const changed=(before,after)=>Array.from(before,(value,i)=>value!==after[i]?i:-1).filter(i=>i>=0);
+    const beforeBreak=await voxels();
+    await send('Input.dispatchKeyEvent',{type:'keyDown',code:'KeyF',key:'f',autoRepeat:true});
+    await key('keyUp','KeyF');
+    assert.equal(await voxels(),beforeBreak,'A repeated F keydown edited the island');
+    await key('keyDown','KeyF');
+    await key('keyUp','KeyF');
+    const afterBreak=await voxels();
+    const removed=changed(beforeBreak,afterBreak);
+    assert.equal(removed.length,1,'F did not remove exactly one voxel');
+    assert.equal(afterBreak.charCodeAt(removed[0]),0);
+    await send('Input.dispatchKeyEvent',{type:'keyDown',code:'Digit4',key:'4'});
+    await send('Input.dispatchKeyEvent',{type:'keyUp',code:'Digit4',key:'4'});
+    await key('keyDown','KeyG');
+    await key('keyUp','KeyG');
+    const afterPlace=await voxels();
+    assert.deepEqual(changed(afterBreak,afterPlace),removed,'G did not fill the removed voxel');
+    assert.equal(afterPlace.charCodeAt(removed[0]),4,'Keyboard placement ignored the picked material');
+    await arrow('keyDown','ArrowUp');
+    await retry(async()=> (await aim())[1]>=-300,'Up arrow did not lift the camera');
+    await arrow('keyUp','ArrowUp');
+    console.log('Browser keyboard building passed: arrows aimed and stopped on release; F and G edited the same voxel without mouse input.');
+    const beforeMouseYaw=(await aim())[0];
     // The first mouse move after keyboard entry establishes its origin.
     await send('Input.dispatchMouseEvent',{type:'mouseMoved',...button});
     await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:button.x+35,y:button.y});
-    await retry(async()=> (await position())[2]!==released[2],'Mouse move did not change the camera yaw');
+    await retry(async()=> (await position())[2]!==beforeMouseYaw,'Mouse move did not change the camera yaw');
     const beforeWalk=await frameCounts();
     await key('keyDown','KeyW');
     await retry(async()=> (await frameCounts()).draws>=beforeWalk.draws+3,
@@ -344,7 +385,10 @@ try {
     await key('keyDown','KeyW');
     await retry(async()=>moved(await position(),paused),'Fresh W did not move after recapturing mouse');
 
-    // Keep W held through a real change of the active browser tab.
+    const beforeLeft=(await aim())[0];
+    await arrow('keyDown','ArrowLeft');
+    await retry(async()=> (await aim())[0]!==beforeLeft,'Left arrow did not turn the camera');
+    // Keep movement and aim held through a real change of the active browser tab.
     const {targetId}=await send('Target.createTarget',{url:'about:blank',background:true});
     await send('Target.activateTarget',{targetId});
     await retry(()=>evaluate('document.hidden'),'Switching desktop tabs did not hide the game');
@@ -357,7 +401,8 @@ try {
     assert.deepEqual(await position(),hiddenPose,'World moved while the desktop tab was paused');
     await enter();
     await wait(180);
-    assert.deepEqual(await position(),hiddenPose,'Held W leaked into play after a tab switch');
+    assert.deepEqual(await position(),hiddenPose,'Held movement or aim leaked into play after a tab switch');
+    await arrow('keyUp','ArrowLeft');
     await key('keyUp','KeyW');
     await key('keyDown','KeyW');
     await retry(async()=>moved(await position(),hiddenPose),'Fresh W did not move after switching tabs');

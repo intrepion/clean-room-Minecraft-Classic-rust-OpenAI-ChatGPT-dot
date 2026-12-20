@@ -30,6 +30,8 @@ const unit = v => v.map(x=>x/(Math.hypot(...v)||1));
 const saveKey = 'ochre-reach:world:v1';
 const recoveryKey = saveKey + ':unreadable';
 const fixedStep = 1000 / 60;
+const keyboardLookStep=8;
+const lookKeys=new Set(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown']);
 
 export async function boot(root) {
   const q = selector => root.querySelector(selector);
@@ -167,7 +169,10 @@ export async function boot(root) {
       lag=Math.min(lag+(previous? now-previous:0),fixedStep*5);
       for(;lag>=fixedStep;lag-=fixedStep){
         const x=+keys.has('KeyD')-+keys.has('KeyA'),z=+keys.has('KeyW')-+keys.has('KeyS');
-        if(dx||dy){api.game_look(dx,dy);dx=dy=0;}
+        const lookX=dx+keyboardLookStep*(+keys.has('ArrowRight')-+keys.has('ArrowLeft'));
+        const lookY=dy+keyboardLookStep*(+keys.has('ArrowDown')-+keys.has('ArrowUp'));
+        if(lookX||lookY)api.game_look(lookX,lookY);
+        dx=dy=0;
         api.game_tick(x,z,+jump);
         jump=false;
       }
@@ -316,6 +321,18 @@ export async function boot(root) {
   for(const b of root.querySelectorAll('[data-block]'))b.addEventListener('click',()=>select(+b.dataset.block));
   window.addEventListener('keydown',e=>{
     if(!active)return;
+    if(!coarse && !e.altKey && !e.ctrlKey && !e.metaKey){
+      if(lookKeys.has(e.code)){
+        e.preventDefault();
+        if(!e.repeat)keys.add(e.code);
+        return;
+      }
+      if(e.code==='KeyF'||e.code==='KeyG'){
+        e.preventDefault();
+        if(!e.repeat)edit(e.code==='KeyF'?0:1);
+        return;
+      }
+    }
     if(e.code==='KeyM'&&!e.repeat){e.preventDefault();toggleSound();return;}
     if (/^Digit[1-5]$/.test(e.code)){select(+e.code.at(-1));return;}
     if(['KeyW','KeyA','KeyS','KeyD','Space'].includes(e.code)){
