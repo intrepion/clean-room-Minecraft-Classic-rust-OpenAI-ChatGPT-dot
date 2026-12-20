@@ -495,6 +495,48 @@ try {
     console.log('Browser restore input guard passed: modifiers and paused menus ignored edits, and a delayed backup paused active play before confirming.');
 
 
+    const sensitivity=()=>evaluate("document.querySelector('#mouse-sensitivity')?.value");
+    assert.equal(await sensitivity(),'1','First launch did not preserve normal mouse sensitivity');
+    await tabTo('mouse-sensitivity');
+    const tune=value=>evaluate(`(() => {
+      const control=document.querySelector('#mouse-sensitivity');
+      control.value=${JSON.stringify(value)};
+      control.dispatchEvent(new Event('change',{bubbles:true}));
+    })()`);
+    const moveMouse=dx=>evaluate(`document.querySelector('#world').dispatchEvent(new PointerEvent(
+      'pointermove',{pointerType:'mouse',movementX:${dx}}))`);
+    for(const [setting,expected] of [['1',16],['0.5',8],['2',32]]){
+      const originalSave=await saved();
+      await tune(setting);
+      assert.equal(await saved(),originalSave,'Changing sensitivity wrote the world save');
+      await enter();
+      const [yaw]=await aim();
+      if(setting==='0.5'){
+        await moveMouse(1);
+        await wait(100);
+        assert.equal((await aim())[0],yaw,'A half-step should wait for the next mouse move');
+        await moveMouse(1);
+        await retry(async()=> (await aim())[0]===(yaw+2)%4096,'Low sensitivity dropped fractional motion');
+      }
+      const [start]=await aim();
+      await moveMouse(8);
+      await retry(async()=> (await aim())[0]===(start+expected)%4096,`Unexpected mouse turn at ${setting}×`);
+      await evaluate('document.exitPointerLock()');
+      await retry(async()=>!(await locked()) && !(await playing()),'Sensitivity check did not return to menu');
+    }
+    await retry(()=>evaluate("document.querySelector('#game')?.hasAttribute('data-offline-ready')"),'Offline assets not ready for preference check');
+    const worldBeforeReload=await saved();
+    await send('Network.enable');
+    await send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
+    await evaluate('window.ochreBeforeSensitivityReload=true');
+    await send('Page.reload');
+    await retry(async()=>!await evaluate('window.ochreBeforeSensitivityReload')&&await ready()&&await sensitivity()==='2',
+      'Fast sensitivity did not survive offline reload');
+    assert.equal(await saved(),worldBeforeReload);
+    await evaluate("localStorage.setItem('ochre-reach:mouse-sensitivity:v1','unexpected')");
+    await send('Page.reload');
+    await retry(async()=>await ready()&&await sensitivity()==='1','Invalid preference did not fall back to Normal');
+    console.log('Browser mouse sensitivity passed: all three turning speeds, fractional input, offline reload and invalid-value fallback.');
     assert.deepEqual(failures,[]);
     console.log('Browser desktop controls passed: pointer lock, keyboard move/release, mouse look, pause and fresh input.');
     console.log(`Visible paused browser (${idleSampleMs} ms): ${JSON.stringify(pauseDelta)}`);
