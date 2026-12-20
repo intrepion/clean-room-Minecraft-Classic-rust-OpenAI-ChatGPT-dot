@@ -7,6 +7,11 @@ probe = runpy.run_path(str(Path(__file__).with_name("desktop-focus-input.py")))
 
 
 class PauseCounters(unittest.TestCase):
+    def test_repeatable_walk_alternates_and_releases_the_final_key(self):
+        events = []
+        probe["alternating_walk"](events.append, events.append)
+        self.assertEqual(events, ["w"] + [0.5, "Wb", 0.5, "Bw"] * 10 + [0.5, "W"])
+
     def test_cpu_ticks_exclude_children_and_handle_spaces_and_parentheses(self):
         fields = ["S"] + ["0"] * 10 + ["20", "3", "91", "17"]
         self.assertEqual(probe["cpu_ticks"]("123 (odd ) name) " + " ".join(fields)), 23)

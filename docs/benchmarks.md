@@ -283,6 +283,30 @@ in the sampled GPU engines. Game-process RSS was 100.9–101.4 MiB at
 both sample endpoints, with no change within a run. These short samples
 do not establish a utilization or memory threshold.
 
+### Sustained Linux movement resource report
+
+Use the same uninstrumented release in an isolated hardware GL session:
+
+```sh
+scripts/smoke-desktop-linux.sh --hardware-gl-walk-report /dev/dri/renderD128 target/release/ochre-desktop
+```
+
+After a 350 ms settle, the virtual keyboard alternates 21 half-second
+W/S holds (10.5 seconds nominal) on the same fresh island. Reversing limits
+travel; the final hold is forward so a fresh saved position can verify
+movement. The probe then samples a five-second pause and verifies fresh
+movement on resume. Save checks are outside the timed windows. CPU is
+reported as a percentage of one core, alongside per-engine GPU time and
+resident memory. The workload has no block edits and does not represent
+display FPS or GPU occupancy.
+
+On Dec 20, three fresh Omarchy ARM64 runs with Rust 1.100.1 and Apple
+M1 Pro hardware GL/Aurora (release source `436bcac`) recorded 14–18 CPU
+ticks over 10.50 seconds (1.33–1.71% of one core). End-of-sample RSS
+was 101.4–101.9 MiB, unchanged after each pause. The pause samples
+added no CPU ticks or GPU engine time at the counters' resolution.
+These are per-process baselines, not acceptance thresholds.
+
 ### Linux hardware GL buffer-commit pacing
 
 Run the default release binary in a disposable Sway session with an
