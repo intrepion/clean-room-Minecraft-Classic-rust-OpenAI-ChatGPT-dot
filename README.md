@@ -22,6 +22,15 @@ cargo run --locked --release -p ochre-desktop
 
 On desktop, **Enter** or a left click starts or resumes play. **Esc** or switching away pauses the game and releases the mouse. Press **F5** to save. Quitting normally also saves. The desktop client uses winit and raw wgpu. Gameplay and save bytes are shared with the browser; the native and browser renderers are independent. The palette, crosshair, and pause panel are rendered in wgpu, not a desktop widget toolkit.
 
+### If the browser cannot read an old save
+
+A fresh island can still open. Before Save, autosave, or Restore replaces the
+unreadable local value, the game keeps an exact copy in this browser's site
+storage under `ochre-reach:world:v1:unreadable`. This does not repair the old
+save. If storage is full or the recovery slot already holds different data,
+the old save stays untouched. Use **Backup** to download the island currently
+on screen before reloading. Clearing site data removes the recovery copy too.
+
 ### Preview a backup on desktop
 
 Open a browser download or a native Ochre Reach snapshot without changing

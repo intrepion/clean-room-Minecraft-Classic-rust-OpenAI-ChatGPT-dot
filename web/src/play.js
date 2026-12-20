@@ -28,6 +28,7 @@ void main(){
 const cross = ([a,b,c],[x,y,z]) => [b*z-c*y,c*x-a*z,a*y-b*x];
 const unit = v => v.map(x=>x/(Math.hypot(...v)||1));
 const saveKey = 'ochre-reach:world:v1';
+const recoveryKey = saveKey + ':unreadable';
 const fixedStep = 1000 / 60;
 
 export async function boot(root) {
@@ -53,35 +54,52 @@ export async function boot(root) {
     for(let i=0;i<bytes.length;i+=8192) encoded+=String.fromCharCode(...bytes.subarray(i,i+8192));
     return btoa(encoded);
   }
-  let lastStored;
+  let lastStored, unreadable=false;
   try {
     const stored = lastStored = localStorage.getItem(saveKey);
-    if (stored) {
+    if (stored!==null) {
+      unreadable=true;
       const bytes = Uint8Array.from(atob(stored),c=>c.charCodeAt(0));
       if (!stage(bytes) || !api.load_save(bytes.length)) throw new Error('incompatible');
+      unreadable=false;
       msg('Local world restored.');
     } else msg('Ready · worlds save on this device.');
-  } catch { msg('Could not restore the local save. Starting a fresh island.'); }
+  } catch {
+    msg(unreadable ? 'Could not restore the local save. A fresh island opened; the old data has not been changed.'
+                   : 'Could not read local storage. Starting a fresh island.');
+  }
   let saveTimer=0;
   function worldBytes(){
     const ptr=api.save_ptr(), size=api.save_len();
     return new Uint8Array(memory(),ptr,size);
   }
   const staleSaveMessage='World changed in another tab. Back up this tab before reloading.';
+  const recoverySaveMessage='Could not keep a recovery copy. The existing save was not changed. Use Backup to keep this island.';
   function writeWorld(bytes){
     const encoded=encode(bytes);
     // Catch already-committed changes without replacing the live world.
     // localStorage is not a transaction across truly simultaneous writers.
-    if(localStorage.getItem(saveKey)!==lastStored) return false;
+    if(localStorage.getItem(saveKey)!==lastStored) return staleSaveMessage;
+    if(unreadable){
+      try {
+        const previous=localStorage.getItem(recoveryKey);
+        // This is an exact copy of the old stored value, even if not valid base64.
+        if(previous===null) localStorage.setItem(recoveryKey,lastStored);
+        if(localStorage.getItem(recoveryKey)!==lastStored) return recoverySaveMessage;
+      } catch { return recoverySaveMessage; }
+      if(localStorage.getItem(saveKey)!==lastStored) return staleSaveMessage;
+    }
     localStorage.setItem(saveKey,encoded);
     lastStored=encoded;
-    return true;
+    unreadable=false;
+    return null;
   }
   function save() {
     clearTimeout(saveTimer);
     saveTimer=0;
     try {
-      if(!writeWorld(worldBytes())) { msg(staleSaveMessage);return; }
+      const blocked=writeWorld(worldBytes());
+      if(blocked) { msg(blocked);return; }
       msg('World saved on this device.');
     } catch { msg('Save unavailable. Your browser may have blocked local storage.'); }
   }
@@ -269,7 +287,8 @@ export async function boot(root) {
       // Recheck the staged bytes, then commit to storage before replacing the
       // live world. The remaining load is synchronous and uses the same bytes.
       if(!stage(bytes)||!api.check_save(bytes.length)) throw new Error('invalid');
-      if(!writeWorld(bytes)) { confirmation.close();msg(staleSaveMessage);return; }
+      const blocked=writeWorld(bytes);
+      if(blocked) { confirmation.close();msg(blocked);return; }
     } catch {
       confirmation.close();
       msg('Could not save the backup. Your world was not changed.');
