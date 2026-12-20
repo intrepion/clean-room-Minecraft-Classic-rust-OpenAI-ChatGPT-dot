@@ -101,21 +101,25 @@ export async function boot(root) {
       if(url) setTimeout(()=>URL.revokeObjectURL(url),1000);
     }
   }
-  const program=gl.createProgram();
-  for(const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
-    const shader=gl.createShader(type);
-    gl.shaderSource(shader,source); gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
-    gl.attachShader(program,shader); gl.deleteShader(shader);
+  function prepareGraphics(){
+    const program=gl.createProgram();
+    for(const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
+      const shader=gl.createShader(type);
+      gl.shaderSource(shader,source); gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+      gl.attachShader(program,shader); gl.deleteShader(shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+    for(const i of [0,1]) {gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,3,gl.FLOAT,false,24,i*12);}
+    gl.clearColor(0.58,0.73,0.71,1);
+    gl.enable(gl.DEPTH_TEST);
+    gl.viewport(0,0,canvas.width,canvas.height);
+    return ['eye','forward','right','up','scale'].map(n=>gl.getUniformLocation(program,n));
   }
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
-  gl.useProgram(program);
-  const uniforms=['eye','forward','right','up','scale'].map(n=>gl.getUniformLocation(program,n));
-  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
-  for(const i of [0,1]) {gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,3,gl.FLOAT,false,24,i*12);}
-  gl.clearColor(0.58,0.73,0.71,1);
-  gl.enable(gl.DEPTH_TEST);
+  let uniforms=gl.isContextLost()?null:prepareGraphics();
   const audio=editAudio(), sound=q('#sound');
   function toggleSound(){ sound.setAttribute('aria-pressed',String(audio.toggle())); }
   sound.addEventListener('click',toggleSound);
@@ -123,10 +127,10 @@ export async function boot(root) {
   const keys=new Set();
   let active=false, block=1, previous=0, lag=0, count=0, seen=-1, scheduled=0, dirty=true, dx=0,dy=0, jump=false;
   function setPlaying(value){
-    active=value;
-    root.toggleAttribute('data-playing',value);
-    q('#intro').hidden=value;
-    if (!value) {keys.clear();previous=0;lag=0;dx=dy=0;jump=false;}
+    active=value&&!!uniforms;
+    root.toggleAttribute('data-playing',active);
+    q('#intro').hidden=active;
+    if (!active) {keys.clear();previous=0;lag=0;dx=dy=0;jump=false;touch=null;}
     queue();
   }
   function select(value){
@@ -136,10 +140,11 @@ export async function boot(root) {
   function edit(action){
     if (active && api.game_edit(action,block)){ audio.play(action); dirty=true; queue(); clearTimeout(saveTimer); saveTimer=setTimeout(save,450); }
   }
-  function queue(){if(!scheduled && !document.hidden)scheduled=requestAnimationFrame(frame);}
+  function queue(){if(uniforms && !scheduled && !document.hidden)scheduled=requestAnimationFrame(frame);}
   const lastCamera=new Float32Array(6).fill(NaN);
   function frame(now) {
     scheduled=0;
+    if (!uniforms) return;
     if (active) {
       lag=Math.min(lag+(previous? now-previous:0),fixedStep*5);
       for(;lag>=fixedStep;lag-=fixedStep){
@@ -171,6 +176,36 @@ export async function boot(root) {
     }
     if(active)queue();
   }
+  const enter=q('#enter');
+  let touch=null,touchX=0,touchY=0;
+  function graphicsLost(){
+    uniforms=null;
+    cancelAnimationFrame(scheduled);
+    scheduled=0;
+    clearTimeout(saveTimer);
+    saveTimer=0;
+    enter.disabled=true;
+    setPlaying(false);
+    if(document.pointerLockElement===canvas)document.exitPointerLock();
+    msg('Graphics paused. You can still save or back up your world.');
+  }
+  canvas.addEventListener('webglcontextlost',event=>{
+    event.preventDefault();
+    graphicsLost();
+  });
+  canvas.addEventListener('webglcontextrestored',()=>{
+    try {
+      uniforms=prepareGraphics();
+    } catch {
+      msg('Graphics could not restart. Save or back up before reloading.');
+      return;
+    }
+    // GPU objects were discarded, but the WASM world and its revision remain.
+    seen=-1;dirty=true;
+    enter.disabled=false;
+    msg('Graphics restored. Enter the island to continue.');
+    queue();
+  });
   document.addEventListener('pointerlockchange',()=>{ if(!coarse)setPlaying(document.pointerLockElement===canvas); });
   document.addEventListener('pointerlockerror',()=>msg('Mouse lock unavailable. Check your browser permissions.'));
   q('#enter').addEventListener('click',()=>{ audio.unlock(); if(coarse)setPlaying(true);else { try {canvas.requestPointerLock()?.catch(()=>msg('Mouse lock unavailable.'));} catch {msg('Mouse lock unavailable.');} } });
@@ -230,7 +265,6 @@ export async function boot(root) {
   window.addEventListener('blur',()=>{keys.clear(); dx=dy=0;jump=false;});
   document.addEventListener('visibilitychange',()=>{previous=0;lag=0;if(document.hidden&&saveTimer)save();queue();});
   canvas.addEventListener('contextmenu',e=>e.preventDefault());
-  let touch=null,touchX=0,touchY=0;
   canvas.addEventListener('pointerdown',e=>{
     if(!active)return;
     if(e.pointerType==='touch'){touch=e.pointerId;touchX=e.clientX;touchY=e.clientY;canvas.setPointerCapture(touch);}
@@ -244,6 +278,7 @@ export async function boot(root) {
   for(const evt of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(evt,e=>{if(e.pointerId===touch)touch=null;});
   for(const button of root.querySelectorAll('[data-key]')){
     button.addEventListener('pointerdown',e=>{
+      if(!active)return;
       button.setPointerCapture(e.pointerId);
       if(button.dataset.key==='Space')jump=true;else keys.add(button.dataset.key);
     });
@@ -251,6 +286,7 @@ export async function boot(root) {
   }
   for(const b of root.querySelectorAll('[data-edit]'))b.addEventListener('click',()=>edit(+b.dataset.edit));
   window.addEventListener('resize',()=>{dirty=true;queue();});
-  q('#enter').disabled=false;q('#save').disabled=false;q('#backup').disabled=false;q('#restore').disabled=false;
+  q('#save').disabled=false;q('#backup').disabled=false;q('#restore').disabled=false;
+  if(uniforms)enter.disabled=false;else graphicsLost();
   queue();
 }
