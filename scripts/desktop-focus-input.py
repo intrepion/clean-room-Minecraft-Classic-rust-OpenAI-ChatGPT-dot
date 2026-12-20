@@ -608,8 +608,46 @@ def main(mode, game, socket, work):
         send("s")
         if read_position("F5 after fresh W was released") != fresh:
             raise RuntimeError("Movement continued after releasing W")
-        finish_keyboard()
+        close_game(app)
         print("desktop focus input: movement, focus pause, held-key clearing, fresh movement passed")
+
+        keyboard_data = work / "keyboard-data"
+        keyboard_data.mkdir()
+        save = keyboard_data / "Ochre Reach/island.save"
+        position = None
+        app, _ = open_game(env={**game_env, "XDG_DATA_HOME": str(keyboard_data)})
+
+        def keyboard_snapshot(label):
+            send("s")
+            read_position(label)
+            return save.read_bytes()
+
+        start = keyboard_snapshot("before keyboard aiming")
+        send("rj")
+        time.sleep(0.12)
+        send("Jk")
+        time.sleep(0.61)
+        send("K")
+        aimed = keyboard_snapshot("after keyboard aiming")
+        start_yaw, start_pitch = struct.unpack_from("<ii", start, 20)
+        yaw, pitch = struct.unpack_from("<ii", aimed, 20)
+        if yaw == start_yaw or not (-850 < pitch < start_pitch - 250):
+            raise RuntimeError(f"IJKL did not aim at terrain: yaw={yaw}, pitch={pitch}")
+        time.sleep(0.2)
+        if keyboard_snapshot("after aim release")[20:28] != aimed[20:28]:
+            raise RuntimeError("Aim continued after key release")
+        send("f")
+        broken = keyboard_snapshot("after F break")
+        index = removed_voxel(aimed[28:], broken[28:])
+        send("4g")
+        placed = keyboard_snapshot("after G place")
+        expected = bytearray(broken[28:])
+        expected[index] = 4  # Timber, selected using the actual 4 key.
+        if placed[28:] != expected:
+            raise RuntimeError("G did not fill the removed voxel with the selected material")
+        close_game(app)
+        finish_keyboard()
+        print("desktop keyboard building: aimed, stopped on release, and broke and placed the same voxel without pointer input")
     finally:
         for proc in reversed(processes):
             if proc.poll() is None:

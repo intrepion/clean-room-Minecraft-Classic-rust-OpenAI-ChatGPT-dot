@@ -33,3 +33,5 @@ The default Chromium smoke simulates graphics loss after an unsaved edit and che
 To check a successful offline update, first run `PAGES_BASE=/clean-room-Minecraft-Classic-rust-OpenAI-ChatGPT-dot/ ./scripts/build-web.sh`, then run `npm --prefix web run test:smoke -- --offline-update` with no `TEST_URL`. The report-only browser check serves two local asset revisions on one origin, confirms the new bundle replaces the old one, and reopens the same edited save offline. It does not deploy or verify an actual Pages rollout.
 
 For the touch browser's pause behavior, run `npm --prefix web run test:smoke -- --touch-background` against a loopback preview. The check uses Chromium touch emulation and a real tab switch while holding Forward. It verifies that the game pauses, does not resume by itself, and accepts a fresh touch after explicit resume. It does not exercise a physical touchscreen or a mobile OS app switch.
+
+The native Linux `scripts/smoke-desktop-linux.sh --focus-input` probe also checks IJKL aiming, release, and F/G editing. It uses a disposable Wayland keyboard and verifies exact saved voxel changes without pointer input.

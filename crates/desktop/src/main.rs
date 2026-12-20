@@ -19,11 +19,12 @@ use winit::{
     application::ApplicationHandler,
     event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    keyboard::{KeyCode, PhysicalKey},
+    keyboard::{KeyCode, ModifiersState, PhysicalKey},
     window::{CursorGrabMode, Window, WindowId},
 };
 
 const STEP: Duration = Duration::from_nanos(16_666_667);
+const KEYBOARD_LOOK_STEP: i32 = 8;
 const BLOCKS: [Block; 5] = [
     Block::Ochre,
     Block::Clay,
@@ -263,6 +264,7 @@ struct App {
     gpu: Option<Gpu>,
     path: Option<PathBuf>,
     keys: HashSet<KeyCode>,
+    modifiers: ModifiersState,
     selected: usize,
     paused: bool,
     captured: bool,
@@ -356,6 +358,7 @@ impl App {
     fn focus(&mut self, focused: bool) {
         self.focused = focused;
         if !focused {
+            self.modifiers = ModifiersState::empty();
             self.pause();
         }
     }
@@ -382,12 +385,28 @@ impl App {
         if repeat || !self.focused || self.occluded {
             return;
         }
+        if matches!(
+            key,
+            KeyCode::KeyI
+                | KeyCode::KeyJ
+                | KeyCode::KeyK
+                | KeyCode::KeyL
+                | KeyCode::KeyF
+                | KeyCode::KeyG
+        ) && (self.modifiers.control_key()
+            || self.modifiers.alt_key()
+            || self.modifiers.super_key())
+        {
+            return;
+        }
         match key {
             KeyCode::Escape => self.pause(),
             KeyCode::Enter if self.paused => self.resume(),
             KeyCode::F5 => self.persist(),
             _ if self.paused => (),
             KeyCode::Space => self.jump = true,
+            KeyCode::KeyF => self.dirty |= self.game.edit(Edit::Break),
+            KeyCode::KeyG => self.dirty |= self.game.edit(Edit::Place(BLOCKS[self.selected])),
             KeyCode::Digit1
             | KeyCode::Digit2
             | KeyCode::Digit3
@@ -415,6 +434,15 @@ impl App {
         }
     }
 
+    fn keyboard_look(&mut self) {
+        let held = |key| i32::from(self.keys.contains(&key));
+        let dx = KEYBOARD_LOOK_STEP * (held(KeyCode::KeyL) - held(KeyCode::KeyJ));
+        let dy = KEYBOARD_LOOK_STEP * (held(KeyCode::KeyK) - held(KeyCode::KeyI));
+        if dx != 0 || dy != 0 {
+            self.game.look(dx, dy);
+        }
+    }
+
     fn persist(&self) {
         if let Some(p) = &self.path
             && let Err(e) = atomic_write(p, &self.game.save())
@@ -436,7 +464,7 @@ impl ApplicationHandler for App {
             .with_title(if self.backup_preview {
                 "Ochre Reach | Backup preview · Read only"
             } else {
-                "Ochre Reach | WASD · Space · 1–5 · Click to look · F5 Save"
+                "Ochre Reach | WASD · IJKL Aim · F/G Build · F5 Save"
             })
             .with_inner_size(winit::dpi::LogicalSize::new(1000.0, 680.0));
         let w = match e.create_window(attr) {
@@ -468,6 +496,7 @@ impl ApplicationHandler for App {
                 e.exit();
             }
             WindowEvent::Focused(active) => self.focus(active),
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::Occluded(active) => self.occlude(active),
             WindowEvent::Resized(p) => {
                 if let Some(g) = &mut self.gpu {
@@ -591,6 +620,7 @@ impl ApplicationHandler for App {
                     self.next = now + PAUSED_POLL;
                     break;
                 }
+                self.keyboard_look();
                 let pressed = |a, b| i32::from(self.keys.contains(&a) || self.keys.contains(&b));
                 #[cfg(feature = "gamepad")]
                 let ([side, ahead], jump) = {
@@ -724,6 +754,7 @@ fn new_app(game: Game, path: Option<PathBuf>, smoke: bool) -> App {
         window: None,
         gpu: None,
         keys: HashSet::new(),
+        modifiers: ModifiersState::empty(),
         selected: 0,
         paused: true,
         captured: false,
@@ -811,6 +842,49 @@ mod tests {
         assert!(app.keys.contains(&KeyCode::KeyW));
         app.key(KeyCode::KeyW, ElementState::Released, false);
         assert!(app.keys.is_empty());
+    }
+
+    #[test]
+    fn keyboard_aim_and_edits_respect_pause_release_repeat_and_modifiers() {
+        let mut game = Game::new(87);
+        game.look(0, 275);
+        let mut app = new_app(game, None, true);
+        let original = app.game.save();
+        let revision = app.game.revision();
+        let press = ElementState::Pressed;
+        app.focus(true);
+        app.key(KeyCode::KeyF, press, false);
+        assert_eq!(app.game.save(), original);
+        app.resume();
+        app.modifiers = ModifiersState::CONTROL;
+        app.key(KeyCode::KeyJ, press, false);
+        app.key(KeyCode::KeyF, press, false);
+        app.keyboard_look();
+        assert_eq!(app.game.save(), original);
+        app.modifiers = ModifiersState::empty();
+        app.key(KeyCode::KeyF, press, true);
+        assert_eq!(app.game.save(), original);
+        app.key(KeyCode::KeyF, press, false);
+        assert_eq!(app.game.revision(), revision + 1);
+
+        app.key(KeyCode::KeyI, press, false);
+        app.key(KeyCode::KeyK, press, false);
+        let before = app.game.camera();
+        app.keyboard_look();
+        assert_eq!(app.game.camera(), before, "opposing aim keys cancel");
+        app.key(KeyCode::KeyK, ElementState::Released, false);
+        app.keyboard_look();
+        let aimed = app.game.camera();
+        assert_ne!(aimed, before);
+        app.focus(false);
+        app.focus(true);
+        app.resume();
+        app.key(KeyCode::KeyI, press, true);
+        app.keyboard_look();
+        assert_eq!(app.game.camera(), aimed);
+        app.key(KeyCode::KeyL, press, false);
+        app.keyboard_look();
+        assert_ne!(app.game.camera(), aimed);
     }
 
     #[test]
