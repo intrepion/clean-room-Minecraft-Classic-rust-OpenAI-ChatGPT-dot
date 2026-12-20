@@ -52,6 +52,21 @@ safe before retrying, or use preview to visit the backup without changing
 your current world. Restore requires a filesystem that supports hard links
 so it can publish the complete file without overwriting a save.
 
+### Take your desktop world to the browser
+
+Press **F5** or quit normally to save your latest edits. Then export the
+last saved world as a portable backup:
+
+```sh
+cargo run --locked --release -p ochre-desktop -- --export-backup "ochre-reach.ocr"
+```
+
+The command runs without opening a window. It leaves the desktop save
+alone, refuses to replace an existing backup, and reports a missing or
+invalid save instead of exporting a fresh world. The destination must
+support hard links. In the browser, choose **Restore backup** and select
+the exported file.
+
 ### Optional desktop controller
 
 ```sh
