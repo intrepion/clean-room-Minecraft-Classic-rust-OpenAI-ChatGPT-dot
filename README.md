@@ -67,6 +67,26 @@ invalid save instead of exporting a fresh world. The destination must
 support hard links. In the browser, choose **Restore backup** and select
 the exported file.
 
+To exercise this transfer in Chromium, build the desktop binary and site,
+start the site preview on loopback, and use an isolated save directory
+(Linux example):
+
+```sh
+scratch=$(mktemp -d)
+(
+  trap 'rm -rf -- "$scratch"' EXIT
+  export XDG_DATA_HOME="$scratch/data"
+  cargo run --locked --release -p island-core --example replay -- --bytes >"$scratch/replay.ocr"
+  target/release/ochre-desktop --restore-backup "$scratch/replay.ocr"
+  target/release/ochre-desktop --export-backup "$scratch/native.ocr"
+  TEST_URL=http://127.0.0.1:4321/ TEST_NATIVE_BACKUP="$scratch/native.ocr" npm --prefix web run test:smoke
+)
+```
+
+Use the preview's full subpath in `TEST_URL` if built with `PAGES_BASE`.
+The smoke test uses a fresh browser profile and checks the actual restore
+file chooser, confirmation, and byte-identical save after an offline reload.
+
 ### Optional desktop controller
 
 ```sh
