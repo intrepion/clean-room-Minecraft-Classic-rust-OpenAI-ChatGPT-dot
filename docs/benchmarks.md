@@ -428,3 +428,32 @@ built with Rust 1.100.1 at source `c1ae02c`. Wayland client logging is enabled
 for this diagnostic and can affect timing. These are intervals between
 buffer submission requests, **not** presentation feedback, physical
 display FPS, GPU completion latency, or a CI timing gate.
+
+### Shared break-target query (CPU only)
+
+```sh
+cargo build --locked --release -p island-core --example aim_query
+for run in {1..10}; do target/release/examples/aim_query; done
+cargo test --locked -p island-core --example aim_query
+```
+
+The exact targeting code used by the crosshair runs against three fixed worlds:
+a block half a unit away, a block 5.5 units away, and a full-reach miss in
+empty space. Each process warms three batches, then samples 31 batches of
+16,384 calls per case in rotating order. It checks every batch's hit count
+and verifies that the queries leave snapshot bytes and world revision unchanged.
+The timings include the small loop and result-counting overhead.
+
+On Dec 20, ten fresh Omarchy ARM64 release runs (Apple M1 Pro, Rust 1.100.1,
+game source `82d897e`) produced these per-process ranges:
+
+| Case | Median batch mean (ns/query) | p95 batch mean (ns/query) |
+| --- | ---: | ---: |
+| Near | 32–35 | 33–36 |
+| Far | 326–343 | 327–349 |
+| Miss | 346–359 | 347–370 |
+
+These are percentiles of **batch averages**, not individual query latency.
+The repeated fixtures warm the CPU caches and do not cover arbitrary terrain
+or estimate the cost of updating the HUD, crossing WASM/JNI, rendering, or
+presenting frames. No timing threshold is enforced.

@@ -7,3 +7,7 @@ rust-version.workspace = true
 [[example]]
 name = "edit_mesh"
 test = true
+
+[[example]]
+name = "aim_query"
+test = true
