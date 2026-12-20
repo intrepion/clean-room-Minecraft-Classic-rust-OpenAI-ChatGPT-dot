@@ -69,6 +69,11 @@ fn write_save(path: &Path, data: &[u8], replace_existing: bool) -> io::Result<()
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("Missing save folder"))?;
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
     fs::create_dir_all(parent)?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -128,6 +133,23 @@ fn restore_backup(backup: &Path, destination: &Path) -> io::Result<()> {
     })
 }
 
+fn export_backup(save: &Path, destination: &Path) -> io::Result<()> {
+    let game = verify_backup(save)?;
+    write_save(destination, &game.save(), false).map_err(|error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "Backup already exists at {}. Choose another file.",
+                    destination.display()
+                ),
+            )
+        } else {
+            error
+        }
+    })
+}
+
 const RESIZE_SMOKE_SIZES: [(u32, u32); 2] = [(640, 400), (1024, 640)];
 
 #[derive(Default)]
@@ -162,6 +184,7 @@ impl ResizeSmoke {
 struct Launch {
     backup: Option<PathBuf>,
     restore: Option<PathBuf>,
+    export: Option<PathBuf>,
     smoke: bool,
     hardware_gl_smoke: bool,
     resize_smoke: bool,
@@ -195,8 +218,10 @@ impl Launch {
                     result.hardware_gl_smoke = true;
                     result.input_timing = true;
                 }
-                Some("--preview-backup" | "--restore-backup")
-                    if result.backup.is_none() && result.restore.is_none() =>
+                Some("--preview-backup" | "--restore-backup" | "--export-backup")
+                    if result.backup.is_none()
+                        && result.restore.is_none()
+                        && result.export.is_none() =>
                 {
                     let path = args.next().ok_or("Backup option needs a file path")?;
                     if path.is_empty() || path.to_str().is_some_and(|value| value.starts_with("--"))
@@ -204,21 +229,21 @@ impl Launch {
                         return Err("Backup option needs a file path");
                     }
                     let path = Some(PathBuf::from(path));
-                    if arg == "--restore-backup" {
-                        result.restore = path;
-                    } else {
-                        result.backup = path;
+                    match arg.to_str() {
+                        Some("--restore-backup") => result.restore = path,
+                        Some("--export-backup") => result.export = path,
+                        _ => result.backup = path,
                     }
                 }
                 _ => {
                     return Err(
-                        "Usage: ochre-desktop [--preview-backup FILE | --restore-backup FILE] [--smoke | --smoke-resize]",
+                        "Usage: ochre-desktop [--preview-backup FILE | --restore-backup FILE | --export-backup FILE] [--smoke | --smoke-resize]",
                     );
                 }
             }
         }
-        if result.restore.is_some() && result.smoke {
-            return Err("--restore-backup cannot be used with a diagnostic mode");
+        if (result.restore.is_some() || result.export.is_some()) && result.smoke {
+            return Err("Backup import and export cannot be used with a diagnostic mode");
         }
         Ok(result)
     }
@@ -657,6 +682,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("Restored desktop save: {}", destination.display());
         return Ok(());
     }
+    if let Some(destination) = &launch.export {
+        let source = save_path().ok_or_else(|| io::Error::other("No desktop save folder"))?;
+        export_backup(&source, destination)?;
+        println!("Exported desktop backup: {}", destination.display());
+        return Ok(());
+    }
     let (game, path) = launch.open_world()?;
     let mut app = new_app(game, path, launch.smoke);
     app.hardware_gl_smoke = launch.hardware_gl_smoke;
@@ -950,6 +981,69 @@ mod tests {
             io::ErrorKind::InvalidData
         );
         assert!(!destination.parent().unwrap().exists());
+        Ok(())
+    }
+
+    #[test]
+    fn export_is_a_standalone_command() {
+        let flags = ["--export-backup", "my island.ocr"].map(OsString::from);
+        let launch = Launch::parse(flags).unwrap();
+        assert_eq!(launch.export, Some(PathBuf::from("my island.ocr")));
+        for invalid in [
+            vec!["--export-backup"],
+            vec!["--export-backup", ""],
+            vec!["--export-backup", "a.ocr", "--preview-backup", "b.ocr"],
+            vec!["--restore-backup", "a.ocr", "--export-backup", "b.ocr"],
+            vec!["--smoke", "--export-backup", "a.ocr"],
+            vec!["--export-backup", "a.ocr", "--smoke-resize"],
+        ] {
+            assert!(Launch::parse(invalid.into_iter().map(OsString::from)).is_err());
+        }
+    }
+
+    #[test]
+    fn export_copies_saved_world_without_replacing_existing_files() -> io::Result<()> {
+        let folder = TestFolder::new()?;
+        let save = folder.0.join("island.save");
+        let destination = folder.0.join("island.ocr");
+        let mut game = Game::new(79);
+        game.look(77, 21);
+        let original = game.save();
+        fs::write(&save, &original)?;
+        export_backup(&save, &destination)?;
+        assert_eq!(fs::read(&destination)?, original);
+        let edited = Game::new(10).save();
+        fs::write(&save, &edited)?;
+        assert_eq!(
+            export_backup(&save, &destination).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(
+            export_backup(&save, &save).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(&destination)?, original);
+        assert_eq!(fs::read(&save)?, edited);
+        assert_eq!(fs::read_dir(&folder.0)?.count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn export_rejects_missing_and_invalid_saves_without_creating_a_backup() -> io::Result<()> {
+        let folder = TestFolder::new()?;
+        let save = folder.0.join("island.save");
+        let destination = folder.0.join("exports").join("island.ocr");
+        assert_eq!(
+            export_backup(&save, &destination).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        fs::write(&save, b"truncated")?;
+        assert_eq!(
+            export_backup(&save, &destination).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(!destination.parent().unwrap().exists());
+        assert_eq!(fs::read(&save)?, b"truncated");
         Ok(())
     }
 
