@@ -8,11 +8,11 @@ A dense bounded 48×24×48 voxel array offers simple indexing and predictable me
 
 The browser uses Astro as a build dependency, then serves static files and a small WebAssembly adapter. WebGL 2 is a thin display path that works without a WebGPU requirement. A service worker caches only same-origin static game files; worlds stay in local storage, not in the asset cache. Desktop uses winit and wgpu, no game engine or native widget framework. Both cooperate with their own event loops. Save format OCR1 is bounded and validated; a save is an engine snapshot, not a promise of arbitrary future compatibility.
 
-**Next:** verify Apple hardware controls/presentation; add controller support and native Swift/Metal and Kotlin adapters with thin platform-owned input/storage/rendering boundaries. Do not duplicate game rules in Swift or Kotlin. Implement the optional Axum/ConnectRPC/SQLite server when there is a real feature to test, starting with a save endpoint and conflict tests. Keep credentials and network services out of the offline core. Live multiplayer, leaderboards and voice are out of the first slice.
+**Current implementation:** desktop controller support is optional. The native Swift/Metal and Kotlin/OpenGL ES clients and optional Axum/ConnectRPC/SQLite server are in the workspace tree. Game rules remain in Rust. The [client verification matrix](client-verification.md) distinguishes builds, simulator/device runs, and offline save evidence. Keep credentials and network services out of the offline core. Live multiplayer, leaderboards and voice remain outside the first slice.
 
 ## Coverage and security
 
-Core tests include replay/save round trips, movement/collision/edits, invalid saves, and mesh determinism. The core can be tested independently; no driver exclusions are applied to it. The initial automated line floor applies to the core only. Platform glue is checked by a browser smoke test and cross-platform native builds; the browser smoke samples actual rendered terrain and verifies a saved block edit, but image-golden checks, native user interaction, mutation gates, and per-adapter coverage baselines remain follow-up work. An optional instrumented nightly report for this initial core measured 302 executable lines and 102 branches, of which 292 lines (96.69%) and 89 branches (87.25%) ran. These file-level counts include inline tests; production builds and the required CI remain on stable Rust. Do not interpret the core percentage as whole-project coverage.
+Core tests include replay/save round trips, movement/collision/edits, invalid saves, and mesh determinism. The core can be tested independently; no driver exclusions are applied to it. The initial automated line floor applies to the core only. Platform glue is checked by a browser smoke test and cross-platform native builds; the browser smoke samples actual rendered terrain and verifies a saved block edit, and opt-in visual, native interaction, mutation and adapter coverage reports document their own scope. These reports do not expand the required coverage gate. An optional instrumented nightly report for this initial core measured 302 executable lines and 102 branches, of which 292 lines (96.69%) and 89 branches (87.25%) ran. These file-level counts include inline tests; production builds and the required CI remain on stable Rust. Do not interpret the core percentage as whole-project coverage.
 
 RustSec and npm audits run in CI. The npm gate blocks high and critical findings. The locked Astro tree currently reports moderate transitive CSS selector advisories via its SVG optimizer. No untrusted SVG, selectors, or server-side rendering participate in this build. Track an upstream fix; do not use a forced downgrade to clear an audit number.
 
@@ -52,8 +52,8 @@ pixels, input, hardware graphics, or Windows/macOS runtime behavior.
 ### Mobile engine boundary
 
 `ochre-mobile` exposes an opaque, single-owner C handle around the same
-deterministic Rust game as desktop and web. Swift will call the C ABI directly;
-the Kotlin app will use a thin JNI adapter. The C header is
+deterministic Rust game as desktop and web. Swift calls the C ABI directly;
+the Kotlin app uses a thin JNI adapter. The C header is
 `crates/mobile/include/ochre_mobile.h`. The bridge does not own a render loop,
 UI, file paths, or platform permissions. The shell supplies one command per
 60 Hz simulation tick and persists the existing OCR1 snapshot off the frame path.
