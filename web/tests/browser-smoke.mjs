@@ -343,7 +343,26 @@ try {
     await key('keyUp','KeyW');
     await key('keyDown','KeyW');
     await retry(async()=>moved(await position(),paused),'Fresh W did not move after recapturing mouse');
+
+    // Keep W held through a real change of the active browser tab.
+    const {targetId}=await send('Target.createTarget',{url:'about:blank',background:true});
+    await send('Target.activateTarget',{targetId});
+    await retry(()=>evaluate('document.hidden'),'Switching desktop tabs did not hide the game');
+    await retry(async()=>!(await locked()) && !(await playing()),'Switching desktop tabs did not release the pointer and pause');
+    const hiddenPose=await position();
+    await send('Target.closeTarget',{targetId});
+    await send('Page.bringToFront');
+    await retry(activeTab,'Desktop game tab did not regain focus');
+    assert.equal(await playing(),false,'Desktop game resumed on tab return without input');
+    assert.deepEqual(await position(),hiddenPose,'World moved while the desktop tab was paused');
+    await enter();
+    await wait(180);
+    assert.deepEqual(await position(),hiddenPose,'Held W leaked into play after a tab switch');
     await key('keyUp','KeyW');
+    await key('keyDown','KeyW');
+    await retry(async()=>moved(await position(),hiddenPose),'Fresh W did not move after switching tabs');
+    await key('keyUp','KeyW');
+    console.log('Browser desktop tab switch passed: play paused, pointer unlocked, held input cleared, and fresh movement worked after explicit resume.');
     await evaluate('document.exitPointerLock()');
     await retry(async()=>!(await locked()) && !(await playing()),'Pointer release did not reopen the menu');
     const saved=()=>evaluate("localStorage.getItem('ochre-reach:world:v1')");
