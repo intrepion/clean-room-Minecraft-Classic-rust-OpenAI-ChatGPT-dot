@@ -25,6 +25,8 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
     private var input = TouchNavigation()
     private var clock = IslandClock()
     private var displayLink: CADisplayLink?
+    private weak var aimRing: UIView?
+    private weak var breakButton: UIButton?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -90,6 +92,7 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
         let before = world.camera().position
         for _ in 0..<ticks { input.tick(world) }
         if world.camera().position != before {
+            updateAim(world)
             surface.setNeedsDisplay()
         } else if !input.isWalking {
             stopClock()
@@ -113,6 +116,7 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
             let delta = gesture.translation(in: gesture.view)
             if let world = storage?.session,
                input.look(world, x: Double(delta.x), y: Double(delta.y)) {
+                updateAim(world)
                 view.setNeedsDisplay()
             }
             if gesture.state == .ended { input.stopLooking() }
@@ -136,8 +140,18 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
             stopNavigation()
             return
         }
+        updateAim(world)
         view.setNeedsDisplay()
         startClock()
+    }
+
+    private func updateAim(_ world: IslandSession) {
+        let target = world.hasBreakTarget
+        if aimRing?.isHidden == target { aimRing?.isHidden = !target }
+        let value = target ? "Block in reach" : "No breakable block in reach"
+        if breakButton?.accessibilityValue != value {
+            breakButton?.accessibilityValue = value
+        }
     }
 
     @objc private func exportBackup() {
@@ -202,9 +216,11 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
             return button
         }
 
+        let breakButton = actionButton("Break", "break-block", #selector(breakBlock))
+        self.breakButton = breakButton
         let actions = UIStackView(arrangedSubviews: [
             actionButton("Jump", "jump", #selector(jump)),
-            actionButton("Break", "break-block", #selector(breakBlock)),
+            breakButton,
             actionButton("Place", "place-block", #selector(placeBlock)),
             actionButton("Backup", "export-backup", #selector(exportBackup)),
         ])
@@ -213,6 +229,24 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
         actions.translatesAutoresizingMaskIntoConstraints = false
         surface.addSubview(actions)
 
+        let ring = UIView()
+        let ringSize: CGFloat = 26
+        ring.isUserInteractionEnabled = false
+        ring.isAccessibilityElement = false
+        ring.isHidden = true
+        ring.translatesAutoresizingMaskIntoConstraints = false
+        ring.layer.cornerRadius = ringSize / 2
+        ring.layer.borderWidth = 2
+        ring.layer.borderColor = UIColor(red: 1, green: 0.82, blue: 0.50, alpha: 1).cgColor
+        ring.layer.shadowColor = UIColor.black.cgColor
+        ring.layer.shadowOpacity = 0.9
+        ring.layer.shadowOffset = .zero
+        ring.layer.shadowRadius = 2
+        ring.layer.shadowPath = UIBezierPath(
+            ovalIn: CGRect(x: 0, y: 0, width: ringSize, height: ringSize)
+        ).cgPath
+        surface.addSubview(ring)
+        aimRing = ring
         let aim = UILabel()
         aim.text = "+"
         aim.font = .monospacedSystemFont(ofSize: 19, weight: .medium)
@@ -225,6 +259,10 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
 
         let safe = surface.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
+            ring.centerXAnchor.constraint(equalTo: surface.centerXAnchor),
+            ring.centerYAnchor.constraint(equalTo: surface.centerYAnchor),
+            ring.widthAnchor.constraint(equalToConstant: ringSize),
+            ring.heightAnchor.constraint(equalToConstant: ringSize),
             aim.centerXAnchor.constraint(equalTo: surface.centerXAnchor),
             aim.centerYAnchor.constraint(equalTo: surface.centerYAnchor),
             actions.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
@@ -298,6 +336,7 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
             surface.delegate = renderer
             view = surface
             installNavigation(on: surface)
+            updateAim(storage.session)
             surface.setNeedsDisplay()
             if !storage.canSave {
                 showStorageNotice("Existing save could not be opened. It won’t be overwritten.")

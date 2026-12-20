@@ -48,6 +48,8 @@ final class IslandSession {
         ochre_game_edit(game, action.rawValue)
     }
 
+    var hasBreakTarget: Bool { ochre_game_has_break_target(game) }
+
     func camera() -> Camera {
         let view = ochre_game_camera(game)
         return Camera(

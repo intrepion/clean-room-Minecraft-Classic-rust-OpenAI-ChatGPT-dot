@@ -22,6 +22,9 @@ final class LifecycleUITests: XCTestCase {
         XCTAssertTrue(button.isHittable)
         XCTAssertTrue(app.buttons["export-backup"].isHittable,
                       "The Files backup action must be available on the terrain view.")
+        if identifier == "break-block" {
+            XCTAssertEqual(button.value as? String, "Block in reach")
+        }
         button.tap()
         XCUIDevice.shared.press(.home)
         for _ in 0..<48 {
