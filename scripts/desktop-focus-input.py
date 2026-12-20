@@ -84,6 +84,17 @@ def cpu_ticks(stat_line):
     return int(rest[11]) + int(rest[12])
 
 
+def process_memory(status):
+    # Linux reports these process counters in KiB (labelled kB).
+    fields = {}
+    for key in ("VmRSS", "VmHWM"):
+        matches = re.findall(rf"^{key}:[ \t]*([0-9]+)[ \t]+kB$", status, re.MULTILINE)
+        if len(matches) != 1 or int(matches[0]) <= 0:
+            raise RuntimeError(f"Missing or invalid {key} for the game process")
+        fields[key] = int(matches[0])
+    return {"rss_kib": fields["VmRSS"], "lifetime_peak_rss_kib": fields["VmHWM"]}
+
+
 def attached_buffers(log):
     return len(re.findall(rb"wl_surface[@#][0-9]+\.attach\(wl_buffer[@#][0-9]+,", log))
 
@@ -133,30 +144,35 @@ def read_game_drm(pid, node):
 
 
 def pause_probe(app, send, log, read_position, *, trace, gpu_node=None):
-    stat = Path(f"/proc/{app.pid}/stat")
+    proc = Path(f"/proc/{app.pid}")
 
     def sample(seconds):
         def counter():
             if app.poll() is not None:
                 raise RuntimeError("Desktop exited during the pause probe")
-            if gpu_node:
-                return read_game_drm(app.pid, gpu_node)
-            return attached_buffers(log.read_bytes()) if trace else cpu_ticks(stat.read_text())
+            if trace:
+                return attached_buffers(log.read_bytes()), None
+            cpu = cpu_ticks((proc / "stat").read_text())
+            return cpu, read_game_drm(app.pid, gpu_node) if gpu_node else None
 
-        before = counter()
+        before, drm_before = counter()
         started = time.monotonic_ns()
         time.sleep(seconds)
         elapsed = time.monotonic_ns() - started
-        after = counter()
-        if gpu_node:
-            return {"wall_ns": elapsed, "game_drm_engine_ns": drm_engine_delta(before, after),
-                    "drm_driver": sorted({identity[0] for identity in before})}
+        after, drm_after = counter()
         delta = after - before
+        if delta < 0:
+            raise RuntimeError("Game activity counter went backward")
         if trace:
             return {"wall_ns": elapsed, "non_null_buffer_attachments": delta}
         hz = os.sysconf("SC_CLK_TCK")
-        return {"wall_ns": elapsed, "process_cpu_ticks": delta, "ticks_per_second": hz,
-                "percent_of_one_cpu": 100 * delta * 1e9 / hz / elapsed}
+        report = {"wall_ns": elapsed, "process_cpu_ticks": delta, "ticks_per_second": hz,
+                  "percent_of_one_cpu": 100 * delta * 1e9 / hz / elapsed,
+                  **process_memory((proc / "status").read_text())}
+        if gpu_node:
+            report["game_drm_engine_ns"] = drm_engine_delta(drm_before, drm_after)
+            report["drm_driver"] = sorted({identity[0] for identity in drm_before})
+        return report
 
     send("s")
     initial = read_position("save before resuming")
