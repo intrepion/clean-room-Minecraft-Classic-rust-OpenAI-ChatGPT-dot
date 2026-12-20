@@ -14,8 +14,9 @@ const visual=process.argv.includes('--visual-reference');
 const printReference=process.argv.includes('--print-visual-reference');
 const desktop=process.argv.includes('--desktop-controls');
 const background=process.argv.includes('--touch-background');
-const specialized=[pacing,visual,printReference,desktop,background].some(Boolean);
-if([pacing,visual,printReference,desktop,background].filter(Boolean).length>1) throw new Error('Select one specialized browser check');
+const landscape=process.argv.includes('--touch-landscape');
+const specialized=[pacing,visual,printReference,desktop,background,landscape].some(Boolean);
+if([pacing,visual,printReference,desktop,background,landscape].filter(Boolean).length>1) throw new Error('Select one specialized browser check');
 const nativePath=process.env.TEST_NATIVE_BACKUP;
 if(nativePath && specialized) throw new Error('Choose native backup or a specialized browser mode');
 const cutover=process.argv.includes('--offline-update');
@@ -138,7 +139,7 @@ try {
   if(!desktop) await send('Emulation.setTouchEmulationEnabled',{enabled:true});
   await send('Emulation.setDeviceMetricsOverride',desktop
     ? {width:1000,height:680,deviceScaleFactor:1,mobile:false}
-    : {width:390,height:740,deviceScaleFactor:1,mobile:true});
+    : {width:landscape?568:390,height:landscape?280:740,deviceScaleFactor:1,mobile:true});
   await send('Page.navigate',{url:base});
   try {await retry(ready,'Game did not boot');} catch(e){throw new Error((await evaluate("document.querySelector('#status')?.textContent"))||e.message,{cause:e});}
   assert.equal(await evaluate('document.title'), 'Ochre Reach · Island Workshop');
@@ -152,7 +153,34 @@ try {
   })()`);
   const playing=()=>evaluate("document.querySelector('#game').hasAttribute('data-playing')");
   const moved=(a,b)=>a[0]!==b[0] || a[1]!==b[1];
-  if(background){
+  if(landscape){
+    assert.equal(await evaluate("matchMedia('(pointer: coarse)').matches"),true);
+    const targets=async selectors=>evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selectors)}),button=>{
+      const {left,top,right,bottom,width,height}=button.getBoundingClientRect();
+      const hit=document.elementFromPoint(left+width/2,top+height/2);
+      return {name:button.getAttribute('aria-label')||button.id||button.textContent,
+        fits:left>=0&&top>=0&&right<=innerWidth&&bottom<=innerHeight,
+        hittable:button.contains(hit)};
+    })`);
+    const assertFits=async selectors=>{
+      const buttons=await targets(selectors);
+      assert.ok(buttons.length>0);
+      assert.deepEqual(buttons.filter(x=>!x.fits||!x.hittable),[],'Landscape buttons must fit and receive touch');
+    };
+    await assertFits('#intro button, .header-actions button, #palette button');
+    await tap('#enter');
+    await retry(playing,'Landscape touch did not enter play');
+    await assertFits('.touch button, .header-actions button, #palette button');
+    const spawn=await position();
+    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[await centerOf('[data-key="KeyW"]')]});
+    await retry(async()=>moved(await position(),spawn),'Landscape Forward did not move the player');
+    await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await send('Emulation.setDeviceMetricsOverride',{width:740,height:390,deviceScaleFactor:1,mobile:true});
+    await retry(()=>evaluate('innerWidth===740&&innerHeight===390'),'Larger landscape viewport did not resize');
+    await assertFits('.touch button, .header-actions button, #palette button');
+    assert.deepEqual(failures,[]);
+    console.log('Touch landscape check passed: pause and gameplay buttons fit, and Forward responds to touch.');
+  }else if(background){
     const hidden=()=>evaluate('document.hidden');
     const touch=(type,touchPoints=[])=>send('Input.dispatchTouchEvent',{type,touchPoints});
     const forward=()=>centerOf('[data-key="KeyW"]');

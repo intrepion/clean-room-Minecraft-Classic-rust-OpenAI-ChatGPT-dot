@@ -111,6 +111,7 @@ jobs:
           export CHROMIUM="$(command -v google-chrome || command -v chromium)"
           npm --prefix web run test:smoke -- --desktop-controls
           npm --prefix web run test:smoke -- --touch-background
+          npm --prefix web run test:smoke -- --touch-landscape
       - run: npm --prefix web audit --audit-level=high
   coverage-and-audit:
     runs-on: ubuntu-latest
