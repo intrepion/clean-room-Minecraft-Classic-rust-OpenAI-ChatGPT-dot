@@ -20,6 +20,8 @@ final class LifecycleUITests: XCTestCase {
         let button = app.buttons[identifier]
         XCTAssertTrue(button.waitForExistence(timeout: 15))
         XCTAssertTrue(button.isHittable)
+        XCTAssertTrue(app.buttons["export-backup"].isHittable,
+                      "The Files backup action must be available on the terrain view.")
         button.tap()
         XCUIDevice.shared.press(.home)
         for _ in 0..<48 {

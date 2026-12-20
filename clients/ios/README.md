@@ -39,6 +39,12 @@ array. It compiles the
 small shader at launch for bring-up; move to a bundled Metal library before
 measuring production startup. The app restores a local world on launch and saves atomically when entering
 the background. An unreadable or invalid existing world is never overwritten.
+
+Tap **Backup** and choose a destination in Files to copy the current world
+as `ochre-reach.ocr`. This includes unsaved edits and does not replace the app's
+private save. A copy can be restored in the browser or desktop client. The iOS
+client does not import backups yet. Host conformance checks the exact staged
+bytes and cleanup; it does not exercise a Files provider.
 Hosted CI builds the
 simulator bundle and checks that a fresh iPhone simulator shows both terrain
 and sky. No screenshot is uploaded or retained. Reproduce the test on a Mac

@@ -46,4 +46,40 @@ struct IslandStorage {
         try session.snapshot().write(to: destination, options: .atomic)
         return true
     }
+
+    // The live world may have changes not yet autosaved. Export never writes the save slot.
+    func stageBackup(in parent: URL) throws -> IslandBackup {
+        try IslandBackup.stage(session.snapshot(), in: parent)
+    }
+}
+
+/// Keeps a private export source alive until the Files picker finishes or cancels.
+final class IslandBackup {
+    let url: URL
+    private let directory: URL
+
+    private init(url: URL, directory: URL) {
+        self.url = url
+        self.directory = directory
+    }
+
+    fileprivate static func stage(_ bytes: Data, in parent: URL) throws -> IslandBackup {
+        let files = FileManager.default
+        let directory = parent.appendingPathComponent(
+            "ochre-backup-\(UUID().uuidString)", isDirectory: true
+        )
+        try files.createDirectory(at: directory, withIntermediateDirectories: false)
+        let url = directory.appendingPathComponent("ochre-reach.ocr")
+        do {
+            try bytes.write(to: url, options: .atomic)
+        } catch {
+            try? files.removeItem(at: directory)
+            throw error
+        }
+        return IslandBackup(url: url, directory: directory)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: directory)
+    }
 }

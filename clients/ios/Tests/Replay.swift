@@ -40,6 +40,7 @@ struct Replay {
         try testNavigation()
         try testJumpAndEdit()
         try testStorage()
+        try testPortableBackup(fixture.broken)
         FileHandle.standardOutput.write(bytes)
     }
 
@@ -186,6 +187,54 @@ struct Replay {
                   try Data(contentsOf: url) == invalid else {
                 throw CheckFailure.unexpectedResult
             }
+        }
+    }
+
+    static func testPortableBackup(_ edited: Data) throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(
+            "ochre-export-test-\(UUID().uuidString)", isDirectory: true
+        )
+        try files.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: root) }
+        let save = root.appendingPathComponent("island.save")
+        try edited.write(to: save)
+        let storage = try IslandStorage.open(at: save, seed: 87)
+        storage.session.look(dx: 77, dy: -12)
+        let live = try storage.session.snapshot()
+        var first: IslandBackup? = try storage.stageBackup(in: root)
+        guard let staged = first?.url, staged.lastPathComponent == "ochre-reach.ocr",
+              try Data(contentsOf: staged) == live,
+              try Data(contentsOf: save) == edited,
+              try IslandSession(snapshot: Data(contentsOf: staged)).snapshot() == live
+        else { throw CheckFailure.unexpectedResult }
+
+        let second = try storage.stageBackup(in: root)
+        guard staged != second.url,
+              try Data(contentsOf: second.url) == live else {
+            throw CheckFailure.unexpectedResult
+        }
+        first = nil
+        guard !files.fileExists(atPath: staged.deletingLastPathComponent().path),
+              files.fileExists(atPath: second.url.path) else {
+            throw CheckFailure.unexpectedResult
+        }
+
+        let unreadable = Data("bad save".utf8)
+        try unreadable.write(to: save)
+        let fallback = try IslandStorage.open(at: save, seed: 99)
+        let recovered = try fallback.stageBackup(in: root)
+        guard !fallback.canSave,
+              try Data(contentsOf: recovered.url) == fallback.session.snapshot(),
+              try Data(contentsOf: save) == unreadable else {
+            throw CheckFailure.unexpectedResult
+        }
+
+        do {
+            _ = try storage.stageBackup(in: save) // Existing regular file, not a directory.
+            throw CheckFailure.unexpectedResult
+        } catch is CocoaError {
+            guard try Data(contentsOf: save) == unreadable else { throw CheckFailure.unexpectedResult }
         }
     }
 }

@@ -17,9 +17,10 @@ private struct TerrainView: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: TerrainController, context: Context) {}
 }
 
-private final class TerrainController: UIViewController {
+private final class TerrainController: UIViewController, UIDocumentPickerDelegate {
     private var renderer: TerrainRenderer?
     private var storage: IslandStorage?
+    private var backupExport: IslandBackup?
     private var storageNotice: UILabel?
     private var input = TouchNavigation()
     private var clock = IslandClock()
@@ -47,7 +48,8 @@ private final class TerrainController: UIViewController {
     }
 
     @objc private func resumeNavigation() {
-        if viewIfLoaded?.window != nil, storage != nil { startClock() }
+        if viewIfLoaded?.window != nil, storage != nil, backupExport == nil,
+           UIApplication.shared.applicationState == .active { startClock() }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -138,6 +140,34 @@ private final class TerrainController: UIViewController {
         startClock()
     }
 
+    @objc private func exportBackup() {
+        guard presentedViewController == nil, backupExport == nil, let storage else { return }
+        do {
+            let backup = try storage.stageBackup(in: FileManager.default.temporaryDirectory)
+            let picker = UIDocumentPickerViewController(forExporting: [backup.url], asCopy: true)
+            picker.delegate = self
+            picker.modalPresentationStyle = .fullScreen
+            stopNavigation()
+            backupExport = backup
+            present(picker, animated: true)
+        } catch {
+            showStorageNotice("Could not prepare a world backup.")
+        }
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        finishBackupExport()
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        finishBackupExport()
+    }
+
+    private func finishBackupExport() {
+        backupExport = nil
+        resumeNavigation()
+    }
+
     private func installNavigation(on surface: MTKView) {
         let lookArea = UIView()
         let walkArea = UILabel()
@@ -176,6 +206,7 @@ private final class TerrainController: UIViewController {
             actionButton("Jump", "jump", #selector(jump)),
             actionButton("Break", "break-block", #selector(breakBlock)),
             actionButton("Place", "place-block", #selector(placeBlock)),
+            actionButton("Backup", "export-backup", #selector(exportBackup)),
         ])
         actions.axis = .vertical
         actions.spacing = 6
