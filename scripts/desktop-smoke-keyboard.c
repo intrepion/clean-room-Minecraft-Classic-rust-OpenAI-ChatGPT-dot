@@ -130,6 +130,7 @@ int main(int argc, char **argv) {
         case 'd': key(keyboard, KEY_D, 1); break;
         case 'D': key(keyboard, KEY_D, 0); break;
         case 's': key(keyboard, KEY_F5, 1); key(keyboard, KEY_F5, 0); break;
+        case '6': key(keyboard, KEY_F6, 1); key(keyboard, KEY_F6, 0); break;
         case 'e': key(keyboard, KEY_ESC, 1); key(keyboard, KEY_ESC, 0); break;
         case 'r': key(keyboard, KEY_ENTER, 1); key(keyboard, KEY_ENTER, 0); break;
         case 'm':

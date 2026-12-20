@@ -438,6 +438,66 @@ def main(mode, game, socket, work):
 
         timing_flags = {"timing": "--input-timing", "hardware-timing": "--hardware-gl-input-timing"}
         game_env = {k: v for k, v in os.environ.items() if k != "WAYLAND_DEBUG"}
+        if mode == "mouse-sensitivity":
+            def fullscreen_app():
+                app, node = open_game(env=game_env)
+                if not all(r["success"] for r in sway(f"[con_id={node}] fullscreen enable")):
+                    raise RuntimeError("Could not fullscreen the test game on the private output")
+                wait_for(lambda: any(n["id"] == node and n.get("focused")
+                                     and n["rect"] == {"x": 0, "y": 0, "width": 1280, "height": 720}
+                                     for n in views(sway("-t", "get_tree"))) or None, "exact fullscreen test window")
+                return app
+
+            def speed_pixels():
+                # Six 5x5 glyphs with 1px spacing, drawn at 2x. Read only this
+                # row of the exact, test-owned fullscreen window into memory.
+                ppm = subprocess.check_output(["grim", "-s", "1", "-g", "658,390 72x10",
+                                               "-t", "ppm", "-"], timeout=3)
+                header = re.match(rb"P6\s+72\s+10\s+255\n", ppm)
+                if not header or len(ppm) - header.end() != 72 * 10 * 3:
+                    raise RuntimeError("Unexpected private mouse-sensitivity crop")
+                glyphs = []
+                for column in range(6):
+                    mask = 0
+                    for y in range(5):
+                        for x in range(5):
+                            offset = header.end() + ((2*y+1)*72 + column*12 + 2*x+1)*3
+                            red, green, blue = ppm[offset:offset+3]
+                            mask = (mask << 1) | int(min(red, green, blue) >= 190)
+                    glyphs.append(mask)
+                return tuple(glyphs)
+
+            # Expected raster of the label, not derived from the executable.
+            glyph = dict(N=0x11cd671, O=0x0e8c62e, R=0x1e8fa51, M=0x11dd631,
+                         A=0x0e8fe31, L=0x108421f, F=0x1f87a10, S=0x0f8383e,
+                         T=0x1f21084, W=0x118d771)
+            def expect(label):
+                expected = tuple(glyph.get(char, 0) for char in label.ljust(6))
+                wait_for(lambda: (speed_pixels() == expected) or None, f"rendered {label} sensitivity")
+
+            pref = save.with_name("mouse-sensitivity")
+            app = fullscreen_app()
+            expect("NORMAL")
+            if pref.exists():
+                raise RuntimeError("Opening a fresh profile unexpectedly wrote a preference")
+            send("s")
+            read_position("baseline world snapshot")
+            original_world = save.read_bytes()
+            for label, value in (("FAST", b"2"), ("SLOW", b"0"), ("NORMAL", b"1"), ("FAST", b"2")):
+                send("6")
+                expect(label)
+                wait_for(lambda: (pref.exists() and pref.read_bytes() == value) or None, f"saved {label} sensitivity")
+                if save.read_bytes() != original_world:
+                    raise RuntimeError("Selecting sensitivity changed the world save")
+            close_game(app)
+            app = fullscreen_app()
+            expect("FAST")
+            if pref.read_bytes() != b"2" or save.read_bytes() != original_world:
+                raise RuntimeError("Reopening changed the preference or world bytes")
+            close_game(app)
+            finish_keyboard()
+            print("Desktop mouse sensitivity: F6 rendered all three labels, Fast survived reopening, and the world bytes stayed identical.")
+            return
         if mode == "hardware-gl-edit-report":
             app, _ = open_game(env=game_env)
             close_game(app)
