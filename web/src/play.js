@@ -178,7 +178,9 @@ export async function boot(root) {
   }
   const enter=q('#enter');
   let touch=null,touchX=0,touchY=0;
+  let recoveringTouch=false,resumePress=null;
   function graphicsLost(){
+    recoveringTouch=false;resumePress=null;
     uniforms=null;
     cancelAnimationFrame(scheduled);
     scheduled=0;
@@ -202,13 +204,45 @@ export async function boot(root) {
     }
     // GPU objects were discarded, but the WASM world and its revision remain.
     seen=-1;dirty=true;
+    recoveringTouch=coarse;
     enter.disabled=false;
     msg('Graphics restored. Enter the island to continue.');
     queue();
   });
   document.addEventListener('pointerlockchange',()=>{ if(!coarse)setPlaying(document.pointerLockElement===canvas); });
   document.addEventListener('pointerlockerror',()=>msg('Mouse lock unavailable. Check your browser permissions.'));
-  q('#enter').addEventListener('click',()=>{ audio.unlock(); if(coarse)setPlaying(true);else { try {canvas.requestPointerLock()?.catch(()=>msg('Mouse lock unavailable.'));} catch {msg('Mouse lock unavailable.');} } });
+  function resumeTouch(){
+    if (active||enter.disabled) return;
+    recoveringTouch=false;resumePress=null;
+    audio.unlock();
+    setPlaying(true);
+  }
+  enter.addEventListener('click',()=>{
+    if(coarse){resumeTouch();return;}
+    audio.unlock();
+    try {canvas.requestPointerLock()?.catch(()=>msg('Mouse lock unavailable.'));} catch {msg('Mouse lock unavailable.');}
+  });
+  // After graphics recovery, Chromium can deliver a touch pair without a click.
+  // Track only a primary tap that begins and ends on the enabled button.
+  enter.addEventListener('pointerdown',e=>{
+    if(recoveringTouch&&!enter.disabled&&e.isPrimary&&e.pointerType==='touch')
+      resumePress={id:e.pointerId,x:e.clientX,y:e.clientY};
+  });
+  function resumeDrag(e){
+    return Math.hypot(e.clientX-resumePress.x,e.clientY-resumePress.y)>10;
+  }
+  enter.addEventListener('pointermove',e=>{
+    if(resumePress?.id===e.pointerId&&resumeDrag(e)) resumePress=null;
+  });
+  for(const kind of ['pointercancel','lostpointercapture']) enter.addEventListener(kind,e=>{
+    if(resumePress?.id===e.pointerId) resumePress=null;
+  });
+  enter.addEventListener('pointerup',e=>{
+    if(resumePress?.id!==e.pointerId)return;
+    const tapped=!resumeDrag(e)&&document.elementFromPoint(e.clientX,e.clientY)===enter;
+    resumePress=null;
+    if(tapped) resumeTouch();
+  });
   const picker=q('#restore-file'), confirmation=q('#restore-dialog');
   let restoreBytes=null, restoreRequest=0;
   q('#restore').addEventListener('click',()=>picker.click());

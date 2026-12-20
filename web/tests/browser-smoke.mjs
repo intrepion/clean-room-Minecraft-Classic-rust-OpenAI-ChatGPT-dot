@@ -53,11 +53,12 @@ try {
     if(result.exceptionDetails)throw new Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);
     return result.result.value;
   }
-  async function tap(selector) {
-    const point=await evaluate(`(() => {
+  const centerOf=selector=>evaluate(`(() => {
       const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
       return {x:r.x+r.width/2,y:r.y+r.height/2};
     })()`);
+  async function tap(selector) {
+    const point=await centerOf(selector);
     await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
     await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   }
@@ -307,8 +308,20 @@ try {
     assert.notEqual(afterEdit,beforeEdit,'Unsaved edit was lost during graphics recovery');
     assert.equal([...afterEdit].filter((v,i)=>v!==beforeEdit[i]).length,1);
     assert.equal(await sounds(),1);
-    await evaluate("document.querySelector('#enter').click()");
-    await retry(()=>evaluate("document.querySelector('#game').hasAttribute('data-playing')"),'Game did not resume after graphics recovery');
+    const resumed=()=>evaluate("document.querySelector('#game').hasAttribute('data-playing')");
+    const center=await centerOf('#enter');
+    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[center]});
+    assert.equal(await resumed(),false,'Touch resumed before release');
+    await send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
+    assert.equal(await resumed(),false,'Cancelled touch resumed the game');
+    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[center]});
+    await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{...center,x:center.x+28}]});
+    await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[center]});
+    await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    assert.equal(await resumed(),false,'Dragging on the button resumed the game');
+    // Use Chromium's touch input rather than calling the click handler directly.
+    await tap('#enter');
+    await retry(resumed,'Game did not resume on the first tap after graphics recovery');
     await evaluate('window.__ochreBeforeReload = true');
     await send('Page.reload');
     await retry(()=>evaluate("!window.__ochreBeforeReload && document.querySelector('#enter')?.disabled === false"),'Game did not reload');
