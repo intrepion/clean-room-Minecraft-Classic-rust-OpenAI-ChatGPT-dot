@@ -316,7 +316,14 @@ export async function boot(root) {
   });
   window.addEventListener('keyup',e=>keys.delete(e.code));
   window.addEventListener('blur',()=>{keys.clear(); dx=dy=0;jump=false;});
-  document.addEventListener('visibilitychange',()=>{previous=0;lag=0;if(document.hidden&&saveTimer)save();queue();});
+  document.addEventListener('visibilitychange',()=>{
+    previous=0;lag=0;
+    if(document.hidden){
+      if(coarse) setPlaying(false);
+      if(saveTimer) save();
+    }
+    queue();
+  });
   canvas.addEventListener('contextmenu',e=>e.preventDefault());
   canvas.addEventListener('pointerdown',e=>{
     if(!active)return;

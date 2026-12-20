@@ -13,8 +13,9 @@ const pacing=process.argv.includes('--draw-pacing');
 const visual=process.argv.includes('--visual-reference');
 const printReference=process.argv.includes('--print-visual-reference');
 const desktop=process.argv.includes('--desktop-controls');
-const specialized=[pacing,visual,printReference,desktop].some(Boolean);
-if([pacing,visual,printReference,desktop].filter(Boolean).length>1) throw new Error('Select one specialized browser check');
+const background=process.argv.includes('--touch-background');
+const specialized=[pacing,visual,printReference,desktop,background].some(Boolean);
+if([pacing,visual,printReference,desktop,background].filter(Boolean).length>1) throw new Error('Select one specialized browser check');
 const nativePath=process.env.TEST_NATIVE_BACKUP;
 if(nativePath && specialized) throw new Error('Choose native backup or a specialized browser mode');
 const cutover=process.argv.includes('--offline-update');
@@ -143,16 +144,49 @@ try {
   assert.equal(await evaluate('document.title'), 'Ochre Reach · Island Workshop');
   assert.equal(await evaluate("document.querySelector('#save').getBoundingClientRect().right <= innerWidth"),true);
   assert.equal(await evaluate("document.querySelector('canvas').getContext('webgl2').getError()"),0);
-  if(desktop){
+  const position=()=>evaluate(`(() => {
+    document.querySelector('#save').click();
+    const raw=atob(localStorage.getItem('ochre-reach:world:v1'));
+    const view=new DataView(Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer);
+    return [4,12,20].map(offset=>view.getInt32(offset,true));
+  })()`);
+  const playing=()=>evaluate("document.querySelector('#game').hasAttribute('data-playing')");
+  const moved=(a,b)=>a[0]!==b[0] || a[1]!==b[1];
+  if(background){
+    const hidden=()=>evaluate('document.hidden');
+    const touch=(type,touchPoints=[])=>send('Input.dispatchTouchEvent',{type,touchPoints});
+    const forward=()=>centerOf('[data-key="KeyW"]');
+    assert.equal(await evaluate("matchMedia('(pointer: coarse)').matches"),true);
+    assert.equal(await hidden(),false);
+    await tap('#enter');
+    await retry(playing,'Touch did not start play');
+    const spawn=await position();
+    await touch('touchStart',[await forward()]);
+    await retry(async()=>moved(await position(),spawn),'Holding the touch arrow did not move');
+    const {targetId}=await send('Target.createTarget',{url:'about:blank',background:false});
+    await send('Target.activateTarget',{targetId});
+    await retry(hidden,'Switching tabs did not hide the game');
+    await retry(async()=>!(await playing()),'Hidden touch tab did not pause');
+    const paused=await position();
+    await send('Target.closeTarget',{targetId});
+    await send('Page.bringToFront');
+    await retry(async()=>!(await hidden()),'Game did not become visible again');
+    assert.equal(await playing(),false,'Touch game resumed without the player');
+    assert.deepEqual(await position(),paused,'Position changed on returning to the paused game');
+    // A stale touch should not drive simulation, even before its release arrives.
+    await evaluate("document.querySelector('#enter').click()");
+    await retry(playing,'Game did not resume');
+    await wait(250);
+    assert.deepEqual(await position(),paused,'Held movement leaked into resumed play');
+    await touch('touchEnd');
+    await touch('touchStart',[await forward()]);
+    await retry(async()=>moved(await position(),paused),'Fresh touch did not move after resuming');
+    await touch('touchEnd');
+    assert.deepEqual(failures,[]);
+    console.log('Touch background check passed: switching tabs paused play, cleared held movement, and accepted fresh touch after resume.');
+  }else if(desktop){
     const locked=()=>evaluate("document.pointerLockElement===document.querySelector('canvas')");
-    const playing=()=>evaluate("document.querySelector('#game').hasAttribute('data-playing')");
     const key=(type,code)=>send('Input.dispatchKeyEvent',{type,code,key:code.at(-1).toLowerCase()});
-    const position=()=>evaluate(`(() => {
-      document.querySelector('#save').click();
-      const raw=atob(localStorage.getItem('ochre-reach:world:v1'));
-      const view=new DataView(Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer);
-      return [4,12,20].map(offset=>view.getInt32(offset,true));
-    })()`);
     const button=await evaluate(`(() => {
       const r=document.querySelector('#enter').getBoundingClientRect();
       return {x:r.x+r.width/2,y:r.y+r.height/2};
@@ -163,7 +197,6 @@ try {
         await send('Input.dispatchMouseEvent',{type,...button,button:'left',clickCount:1});
       await retry(async()=>await locked() && await playing(),'Mouse click did not capture pointer and start play');
     }
-    function moved(a,b){return a[0]!==b[0] || a[1]!==b[1];}
 
     assert.equal(await evaluate("matchMedia('(pointer: coarse)').matches"),false);
     const frameCounts=()=>evaluate('window.ochreTestFrames');
