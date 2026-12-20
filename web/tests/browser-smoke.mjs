@@ -588,6 +588,12 @@ try {
     assert.equal(await recovery(),unreadable,'Saving replaced the earlier recovery copy');
     await chooseBackup('recovery-fixture.ocr');
     await retry(confirmOpen,'Restore did not open on the fallback world');
+    if(loopback)await evaluate(`document.querySelector('#restore-dialog').addEventListener('close',event=>{
+      // Preserve the browser's close notification, but deliver it after the next
+      // file has opened the dialog to exercise an otherwise intermittent order.
+      event.stopImmediatePropagation();
+      window.ochreRestoreClose=()=>event.target.dispatchEvent(new Event(event.type));
+    },{capture:true,once:true})`);
     await evaluate("document.querySelector('#restore-confirm').click()");
     assert.ok((await saved())===invalidSnapshot,'Restore bypassed the occupied recovery slot');
     assert.equal(await recovery(),unreadable,'Restore replaced the earlier recovery copy');
@@ -605,6 +611,11 @@ try {
     await evaluate("Storage.prototype.setItem=window.originalSetItem");
     await chooseBackup('recovery-fixture.ocr');
     await retry(confirmOpen,'Restore did not reopen after resolving storage denial');
+    if(loopback){
+      await retry(()=>evaluate("typeof window.ochreRestoreClose==='function'"),'First restore did not dispatch close');
+      await evaluate('window.ochreRestoreClose()');
+      assert.equal(await confirmOpen(),true);
+    }
     await evaluate("document.querySelector('#restore-confirm').click()");
     assert.ok((await saved())===liveSave,'Valid backup was not restored after preserving the unreadable value');
     assert.ok((await recovery())===invalidSnapshot,'Restore did not preserve the exact unreadable snapshot');
