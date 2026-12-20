@@ -197,6 +197,97 @@ def pause_probe(app, send, log, read_position, *, trace, gpu_node=None):
         raise RuntimeError("Expected active attachments and no steady paused attachments")
 
 
+def game_commit_intervals(setup, trace):
+    # Map the titled xdg_toplevel back to its wl_surface. Other surfaces may
+    # commit buffers for decoration and must not contribute to game cadence.
+    outgoing = b" -> "
+    surfaces = dict(re.findall(
+        rb" -> xdg_wm_base[@#][0-9]+\.get_xdg_surface\(new id xdg_surface[@#]([0-9]+), wl_surface[@#]([0-9]+)\)", setup))
+    toplevels = dict((top, xdg) for xdg, top in re.findall(
+        rb" -> xdg_surface[@#]([0-9]+)\.get_toplevel\(new id xdg_toplevel[@#]([0-9]+)\)", setup))
+    titled = set(re.findall(rb' -> xdg_toplevel[@#]([0-9]+)\.set_title\("Ochre Reach \| ', setup))
+    if len(titled) != 1 or not all(toplevels.get(top) in surfaces for top in titled):
+        raise RuntimeError("Expected a single game surface in the Wayland trace")
+    surface = surfaces[toplevels[titled.pop()]]
+    requests = re.compile(rb"^\[ *([0-9:.]+)\].*" + outgoing + rb"wl_surface[@#]" +
+                          surface + rb"\.(attach|commit)\(([^)]*)\)$")
+    day_us = 86_400_000_000
+    previous = None
+    pending = False
+    intervals = []
+    for line in trace.splitlines():
+        match = requests.fullmatch(line)
+        if not match:
+            continue
+        stamp, request, args = match.groups()
+        if request == b"attach":
+            pending = bool(re.match(rb"wl_buffer[@#][0-9]+,", args))
+            continue
+        if not pending:
+            continue
+        pending = False
+        integer, frac = stamp.split(b".", 1)
+        fields = [int(part) for part in integer.split(b":")]
+        if len(fields) == 3 and len(frac) == 6:
+            hours, minutes, seconds = fields
+            stamp_us = (3600 * hours + 60 * minutes + seconds) * 1_000_000 + int(frac)
+            midnight = previous is not None and previous > day_us - 1_000_000 and stamp_us < 1_000_000
+        elif len(fields) == 1 and len(frac) == 3:
+            stamp_us = fields[0] * 1000 + int(frac)
+            midnight = False
+        else:
+            raise RuntimeError("Unrecognized Wayland commit timestamps")
+        if previous is not None:
+            elapsed = stamp_us - previous + (day_us if midnight else 0)
+            if elapsed <= 0:
+                raise RuntimeError("Wayland commit timestamps did not advance")
+            intervals.append(elapsed)
+        previous = stamp_us
+    return intervals
+
+
+def frame_pacing(app, send, log, read_position, node):
+    send("s")
+    initial = read_position("save before the movement run")
+    wait_for(lambda: attached_buffers(log.read_bytes()) or None, "initial game buffer")
+    send("rw")
+    time.sleep(0.35)
+    gpu_before = read_game_drm(app.pid, node)
+    start = log.stat().st_size
+    start_ns = time.monotonic_ns()
+    time.sleep(2.5)
+    end = log.stat().st_size
+    wall_ns = time.monotonic_ns() - start_ns
+    gpu_after = read_game_drm(app.pid, node)
+    send("Ws")
+    if read_position("save after the movement run") == initial:
+        raise RuntimeError("Player did not move during frame pacing workload")
+    gpu = drm_engine_delta(gpu_before, gpu_after)
+    if not any(gpu.values()):
+        raise RuntimeError("No game GPU activity on the selected render node")
+    log_bytes = log.read_bytes()
+    sample = log_bytes[start:end]
+    # Never count an incomplete request at either sampling boundary.
+    if start and log_bytes[start-1:start] != b"\n":
+        sample = sample.partition(b"\n")[2]
+    if not sample.endswith(b"\n"):
+        sample = sample.rpartition(b"\n")[0]
+    intervals = game_commit_intervals(log_bytes[:start], sample)
+    if len(intervals) < 30:
+        raise RuntimeError("Too few Wayland game-buffer intervals to summarize")
+    ordered = sorted(intervals)
+    print(json.dumps({
+        "workload": "held W, private hardware GL Wayland, client protocol trace",
+        "sample_wall_ns": wall_ns,
+        "intervals": len(intervals),
+        "p50_us": statistics.median(intervals),
+        "p95_us": ordered[(95 * len(ordered) + 99) // 100 - 1],
+        "p99_us": ordered[(99 * len(ordered) + 99) // 100 - 1],
+        "max_us": ordered[-1],
+        "game_drm_engine_ns": gpu,
+    }))
+
+
 def main(mode, game, socket, work):
     if Path(socket).parent != work / "run" or os.environ.get("XDG_DATA_HOME") != str(work / "data"):
         raise RuntimeError("Need the smoke harness's private compositor and data directory")
@@ -361,10 +452,16 @@ def main(mode, game, socket, work):
             print("desktop save lifecycle: player position and one broken block survived normal close/reopen")
             return
 
-        if mode == "pause-buffers":
+        if mode in ("pause-buffers", "hardware-gl-frame-pacing"):
             game_env["WAYLAND_DEBUG"] = "client"
         app_args = [timing_flags[mode]] if mode in timing_flags else []
         app, app_id = open_game(*app_args, env=game_env)
+
+        if mode == "hardware-gl-frame-pacing":
+            frame_pacing(app, send, work / "game.log", read_position, os.environ["OCHRE_DRM_RENDER_NODE"])
+            close_game(app)
+            finish_keyboard()
+            return
 
         if mode in ("pause-report", "pause-buffers", "pause-gpu"):
             gpu_node = os.environ["OCHRE_DRM_RENDER_NODE"] if mode == "pause-gpu" else None

@@ -268,3 +268,31 @@ scripts/smoke-desktop-linux.sh --pause-gpu /dev/dri/renderD128 target/release/oc
 The probe reads `/proc/<game-pid>/fdinfo` only for the selected render node, deduplicates descriptors by DRM client, and compares each engine separately. It samples one second of W movement and five seconds of settled Escape pause; no physical display is used. Missing, changing, or regressing counters do not produce a utilization estimate. It also checks that the player moves, stays put while paused, and moves again on fresh input.
 
 On Omarchy ARM64 (Apple M1 Pro, Aurora), three runs recorded 5.1–13.0 ms vertex, 15.4–18.5 ms fragment, and 2.9–4.7 ms compute engine time during each one-second movement sample. All three reported zero additional nanoseconds per engine during the steady five-second pause. These are game-client counters only, not whole-GPU utilization, compositor time, or display timing. Engine work can overlap; do not sum the counters into a utilization percentage.
+
+### Linux hardware GL buffer-commit pacing
+
+Run the default release binary in a disposable Sway session with an
+accessible DRM render node and per-client engine counters:
+
+```sh
+cargo build --locked --release -p ochre-desktop
+scripts/smoke-desktop-linux.sh --hardware-gl-frame-pacing /dev/dri/renderD128 target/release/ochre-desktop
+python3 -B scripts/test-desktop-frame-pacing.py
+```
+
+Each fresh process starts a new world, holds W, settles for 350 ms, and
+samples for 2.5 seconds on the private 1280×720 headless output. The probe
+requires a changed saved player position and nonzero individual game GPU
+engine activity on the nominated render node. It uses the client Wayland
+trace to match game-buffer attachments followed by commits on the exact titled
+surface, skipping setup, decorations, null attachments, and empty commits.
+The report gives the median, nearest-rank p95 and p99, and maximum interval.
+Missing or ambiguous surface evidence cannot produce a successful report.
+
+Three serialized Omarchy ARM64 runs on Apple M1 Pro hardware GL measured
+149–150 intervals each: p50 16.66–16.67 ms, p95 16.84–17.26 ms, p99
+17.35–19.18 ms, and maximum 17.52–19.26 ms. The uninstrumented binary was
+built with Rust 1.100.1 at source `c1ae02c`. Wayland client logging is enabled
+for this diagnostic and can affect timing. These are intervals between
+buffer submission requests, **not** presentation feedback, physical
+display FPS, GPU completion latency, or a CI timing gate.
