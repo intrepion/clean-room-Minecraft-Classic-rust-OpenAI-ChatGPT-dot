@@ -258,6 +258,47 @@ impl Launch {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum MouseSpeed {
+    Slow = 0,
+    #[default]
+    Normal = 1,
+    Fast = 2,
+}
+
+impl MouseSpeed {
+    fn load(path: &Path) -> Self {
+        let mut bytes = Vec::with_capacity(2);
+        if fs::File::open(path)
+            .and_then(|file| file.take(2).read_to_end(&mut bytes))
+            .is_err()
+        {
+            return Self::default();
+        }
+        match bytes.as_slice() {
+            b"0" => Self::Slow,
+            b"2" => Self::Fast,
+            _ => Self::Normal,
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::Slow => Self::Normal,
+            Self::Normal => Self::Fast,
+            Self::Fast => Self::Slow,
+        }
+    }
+
+    fn multiplier(self) -> f64 {
+        match self {
+            Self::Slow => 0.5,
+            Self::Normal => 1.0,
+            Self::Fast => 2.0,
+        }
+    }
+}
+
 struct App {
     game: Game,
     window: Option<Arc<Window>>,
@@ -268,6 +309,9 @@ struct App {
     selected: usize,
     paused: bool,
     captured: bool,
+    mouse_speed: MouseSpeed,
+    mouse_remainder: [f64; 2],
+    sensitivity_path: Option<PathBuf>,
     focused: bool,
     occluded: bool,
     dirty: bool,
@@ -290,6 +334,7 @@ impl App {
         self.dirty |= !self.paused;
         self.paused = true;
         self.captured = false;
+        self.mouse_remainder = [0.0; 2];
         self.keys.clear();
         #[cfg(feature = "input-timing")]
         if let Some(check) = &mut self.input_timing {
@@ -393,6 +438,7 @@ impl App {
                 | KeyCode::KeyL
                 | KeyCode::KeyF
                 | KeyCode::KeyG
+                | KeyCode::F6
         ) && (self.modifiers.control_key()
             || self.modifiers.alt_key()
             || self.modifiers.super_key())
@@ -403,6 +449,16 @@ impl App {
             KeyCode::Escape => self.pause(),
             KeyCode::Enter if self.paused => self.resume(),
             KeyCode::F5 => self.persist(),
+            KeyCode::F6 if self.paused => {
+                self.mouse_speed = self.mouse_speed.next();
+                self.dirty = true;
+                if let Some(path) = &self.sensitivity_path
+                    && let Err(error) = atomic_write(path, &[b'0' + self.mouse_speed as u8])
+                {
+                    eprintln!("Could not save mouse sensitivity: {error}");
+                }
+            }
+            KeyCode::F6 => (),
             _ if self.paused => (),
             KeyCode::Space => self.jump = true,
             KeyCode::KeyF => self.dirty |= self.game.edit(Edit::Break),
@@ -431,6 +487,25 @@ impl App {
                     check.accept(Instant::now());
                 }
             }
+        }
+    }
+
+    fn mouse_motion(&mut self, x: f64, y: f64) {
+        if !self.captured || !self.can_tick() || !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        let mut whole = [0; 2];
+        for ((remainder, integer), delta) in
+            self.mouse_remainder.iter_mut().zip(&mut whole).zip([x, y])
+        {
+            let scaled =
+                delta.round().clamp(-8192.0, 8192.0) * self.mouse_speed.multiplier() + *remainder;
+            *integer = scaled.trunc() as i32;
+            *remainder = scaled.fract();
+        }
+        if whole != [0; 2] {
+            self.game.look(whole[0], whole[1]);
+            self.dirty = true;
         }
     }
 
@@ -551,7 +626,11 @@ impl ApplicationHandler for App {
                 let controller_ready =
                     self.controller_ready() || (self.smoke && cfg!(feature = "gamepad"));
                 if let Some(g) = &mut self.gpu {
-                    match g.draw(&w, &self.game, self.selected, self.paused, controller_ready) {
+                    let pause = self.paused.then_some(gpu::PauseHud {
+                        controller_ready,
+                        mouse_speed: self.mouse_speed as u8,
+                    });
+                    match g.draw(&w, &self.game, self.selected, pause) {
                         Ok(Some(surface)) => {
                             self.frames += 1;
                             #[cfg(feature = "input-timing")]
@@ -589,12 +668,8 @@ impl ApplicationHandler for App {
         }
     }
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, ev: DeviceEvent) {
-        if self.captured
-            && self.can_tick()
-            && let DeviceEvent::MouseMotion { delta: (x, y) } = ev
-        {
-            self.game.look(x.round() as i32, y.round() as i32);
-            self.dirty |= x != 0.0 || y != 0.0;
+        if let DeviceEvent::MouseMotion { delta: (x, y) } = ev {
+            self.mouse_motion(x, y);
         }
     }
     fn about_to_wait(&mut self, e: &ActiveEventLoop) {
@@ -722,6 +797,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = new_app(game, path, launch.smoke);
     app.hardware_gl_smoke = launch.hardware_gl_smoke;
     app.backup_preview = launch.backup.is_some();
+    if !app.smoke && !app.backup_preview {
+        app.sensitivity_path = save_path().map(|path| path.with_file_name("mouse-sensitivity"));
+        if let Some(path) = &app.sensitivity_path {
+            app.mouse_speed = MouseSpeed::load(path);
+        }
+    }
     if app.backup_preview && app.smoke {
         println!("desktop smoke: loaded read-only backup");
     }
@@ -758,6 +839,9 @@ fn new_app(game: Game, path: Option<PathBuf>, smoke: bool) -> App {
         selected: 0,
         paused: true,
         captured: false,
+        mouse_speed: MouseSpeed::default(),
+        mouse_remainder: [0.0; 2],
+        sensitivity_path: None,
         focused: false,
         occluded: false,
         dirty: true,
@@ -842,6 +926,62 @@ mod tests {
         assert!(app.keys.contains(&KeyCode::KeyW));
         app.key(KeyCode::KeyW, ElementState::Released, false);
         assert!(app.keys.is_empty());
+    }
+
+    #[test]
+    fn mouse_sensitivity_cycles_only_while_paused_and_applies_fractional_motion() -> io::Result<()>
+    {
+        let dir = TestFolder::new()?;
+        let pref = dir.0.join("mouse-sensitivity");
+        let mut app = new_app(Game::new(87), None, true);
+        app.sensitivity_path = Some(pref.clone());
+        app.focused = true;
+        let press = ElementState::Pressed;
+        let before = app.game.save();
+        app.key(KeyCode::F6, press, true);
+        assert_eq!(app.mouse_speed, MouseSpeed::Normal);
+        app.key(KeyCode::F6, press, false);
+        assert_eq!(app.mouse_speed, MouseSpeed::Fast);
+        assert_eq!(MouseSpeed::load(&pref), MouseSpeed::Fast);
+        assert_eq!(app.game.save(), before);
+        app.resume();
+        app.captured = true;
+        app.key(KeyCode::F6, press, false);
+        assert_eq!(app.mouse_speed, MouseSpeed::Fast);
+        app.mouse_motion(8.0, 0.0);
+        let mut expected = Game::load(&before).unwrap();
+        expected.look(16, 0);
+        assert_eq!(app.game.save(), expected.save());
+
+        app.pause();
+        app.key(KeyCode::F6, press, false);
+        assert_eq!(app.mouse_speed, MouseSpeed::Slow);
+        app.mouse_motion(32.0, 0.0);
+        assert_eq!(app.game.save(), expected.save());
+        app.resume();
+        app.captured = true;
+        app.mouse_motion(1.0, -1.0);
+        assert_eq!(app.game.save(), expected.save());
+        app.mouse_motion(1.0, -1.0);
+        expected.look(1, -1);
+        assert_eq!(app.game.save(), expected.save());
+        app.mouse_motion(1.0, 0.0);
+        app.pause();
+        app.resume();
+        app.captured = true;
+        app.mouse_motion(1.0, 0.0);
+        assert_eq!(app.game.save(), expected.save());
+
+        app.pause();
+        app.key(KeyCode::F6, press, false);
+        assert_eq!(MouseSpeed::load(&pref), MouseSpeed::Normal);
+        fs::write(&pref, b"bad value")?;
+        assert_eq!(MouseSpeed::load(&pref), MouseSpeed::Normal);
+        app.sensitivity_path = Some(dir.0.join("mouse-sensitivity/blocked"));
+        app.key(KeyCode::F6, press, false);
+        assert_eq!(app.mouse_speed, MouseSpeed::Fast);
+        assert_eq!(app.game.save(), expected.save());
+        Ok(())
     }
 
     #[test]
