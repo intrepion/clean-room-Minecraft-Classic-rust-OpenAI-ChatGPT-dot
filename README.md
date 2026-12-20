@@ -52,7 +52,7 @@ safe before retrying, or use preview to visit the backup without changing
 your current world. Restore requires a filesystem that supports hard links
 so it can publish the complete file without overwriting a save.
 
-### Take your desktop world to the browser
+### Move a world between desktop and browser
 
 Press **F5** or quit normally to save your latest edits. Then export the
 last saved world as a portable backup:
@@ -63,9 +63,19 @@ cargo run --locked --release -p ochre-desktop -- --export-backup "ochre-reach.oc
 
 The command runs without opening a window. It leaves the desktop save
 alone, refuses to replace an existing backup, and reports a missing or
-invalid save instead of exporting a fresh world. The destination must
-support hard links. In the browser, choose **Restore backup** and select
-the exported file.
+invalid save instead of exporting a fresh world. Export to a **new file in
+a local folder**, then copy the completed `.ocr` file to your other device.
+You can copy it to a USB drive even if you cannot export directly there:
+[exFAT and FAT32 do not support hard links](https://learn.microsoft.com/en-us/windows/win32/fileio/filesystem-functionality-comparison#functionality),
+which desktop export uses to prevent overwriting a backup. If a synced
+folder rejects the export, use the same local-first approach.
+
+On the destination, choose **Restore backup** in the browser or use the
+[desktop restore command](#restore-a-backup-to-the-desktop-save). Back up
+any world you want to keep before replacing it. This is a manual copy,
+not sync; later edits stay on the device where you made them. The native
+iOS and Android apps do not import or export backups yet; their local
+saves are separate from the browser.
 
 To exercise this transfer in Chromium, build the desktop binary and site,
 start the site preview on loopback, and use an isolated save directory
