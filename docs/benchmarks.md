@@ -256,3 +256,15 @@ only when selecting and confirming a file, never in the frame loop.
 ### Browser rendering while paused
 
 Run `npm --prefix web run test:smoke -- --desktop-controls` against the local production preview. The Chromium probe counts page animation-frame requests, delivered callbacks, and game WebGL draws. It first requires movement to produce at least three draws, releases pointer lock, waits 200 ms for the transition, then samples the visible, focused, paused page for 1,000 ms. The stable-paused target is zero for all three counters. The check then resumes with fresh input. These counts do not measure browser-wide CPU/GPU use, compositor work, physical display FPS, or the cost of a hidden tab.
+
+### Linux GPU engine time: movement versus pause
+
+On a Linux machine with an accessible render node and driver-provided [DRM client engine counters](https://docs.kernel.org/gpu/drm-usage-stats.html), run the uninstrumented default release executable in a private Wayland session:
+
+```sh
+scripts/smoke-desktop-linux.sh --pause-gpu /dev/dri/renderD128 target/release/ochre-desktop
+```
+
+The probe reads `/proc/<game-pid>/fdinfo` only for the selected render node, deduplicates descriptors by DRM client, and compares each engine separately. It samples one second of W movement and five seconds of settled Escape pause; no physical display is used. Missing, changing, or regressing counters do not produce a utilization estimate. It also checks that the player moves, stays put while paused, and moves again on fresh input.
+
+On Omarchy ARM64 (Apple M1 Pro, Aurora), three runs recorded 5.1–13.0 ms vertex, 15.4–18.5 ms fragment, and 2.9–4.7 ms compute engine time during each one-second movement sample. All three reported zero additional nanoseconds per engine during the steady five-second pause. These are game-client counters only, not whole-GPU utilization, compositor time, or display timing. Engine work can overlap; do not sum the counters into a utilization percentage.

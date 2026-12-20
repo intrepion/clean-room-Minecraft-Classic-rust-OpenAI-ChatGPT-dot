@@ -22,5 +22,25 @@ class PauseCounters(unittest.TestCase):
         self.assertEqual(probe["attached_buffers"](log), 2)
 
 
+    def test_drm_deduplicates_clients_and_ignores_non_time_fields(self):
+        entry = "drm-driver: aurora\ndrm-client-id: {}\ndrm-engine-vertex: {} ns"
+        base = entry.format(11, 5)
+        read = probe["drm_engine_counters"]
+        before = read([base, entry.format(11, 7), entry.format(12, 3)])
+        after = read([entry.format(11, 20), entry.format(12, 8) + "\ndrm-engine-capacity-vertex: 1"])
+        self.assertEqual(len(before), 2)
+        self.assertEqual(probe["drm_engine_delta"](before, after), {"vertex": 18})
+
+    def test_drm_fails_on_missing_changed_or_regressing_counters(self):
+        with self.assertRaisesRegex(RuntimeError, "No per-client"):
+            probe["drm_engine_counters"](["drm-driver: aurora\ndrm-engine-vertex: 1 ns"])
+        delta = probe["drm_engine_delta"]
+        vertex = ("aurora", "11", "vertex")
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            delta({vertex: 5}, {})
+        with self.assertRaisesRegex(RuntimeError, "backward"):
+            delta({vertex: 5}, {vertex: 4})
+
+
 if __name__ == "__main__":
     unittest.main()

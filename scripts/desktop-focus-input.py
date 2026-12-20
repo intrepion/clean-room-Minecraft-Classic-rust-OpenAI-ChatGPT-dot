@@ -88,20 +88,70 @@ def attached_buffers(log):
     return len(re.findall(rb"wl_surface[@#][0-9]+\.attach\(wl_buffer[@#][0-9]+,", log))
 
 
-def pause_probe(app, send, log, read_position, *, trace):
+def drm_engine_counters(fdinfos):
+    # A process can hold multiple descriptors for the same DRM client.
+    clients = {}
+    for info in fdinfos:
+        fields = dict(line.split(":", 1) for line in info.splitlines() if ":" in line)
+        driver = fields.get("drm-driver", "").strip()
+        client = fields.get("drm-client-id", "").strip()
+        if not driver or not client.isdecimal():
+            continue
+        for key, value in fields.items():
+            if key.startswith("drm-engine-") and re.fullmatch(r"\s*[0-9]+ ns\s*", value):
+                identity = driver, client, key.removeprefix("drm-engine-")
+                clients[identity] = max(clients.get(identity, 0), int(value.split()[0]))
+    if not clients:
+        raise RuntimeError("No per-client DRM engine nanosecond counters on the game render node")
+    return clients
+
+
+def drm_engine_delta(before, after):
+    if before.keys() != after.keys():
+        raise RuntimeError("DRM clients or engines changed during sampling")
+    totals = {}
+    for identity, previous in before.items():
+        elapsed = after[identity] - previous
+        if elapsed < 0:
+            raise RuntimeError("DRM engine counter went backward")
+        engine = identity[-1]
+        totals[engine] = totals.get(engine, 0) + elapsed
+    return totals
+
+
+def read_game_drm(pid, node):
+    proc = Path(f"/proc/{pid}")
+    snapshots = []
+    for fd in (proc / "fd").iterdir():
+        try:
+            if os.readlink(fd) == node:
+                snapshots.append((proc / "fdinfo" / fd.name).read_text())
+        except FileNotFoundError:
+            # The game can close an unrelated or duplicate descriptor.
+            continue
+    return drm_engine_counters(snapshots)
+
+
+def pause_probe(app, send, log, read_position, *, trace, gpu_node=None):
     stat = Path(f"/proc/{app.pid}/stat")
 
     def sample(seconds):
         def counter():
             if app.poll() is not None:
                 raise RuntimeError("Desktop exited during the pause probe")
+            if gpu_node:
+                return read_game_drm(app.pid, gpu_node)
             return attached_buffers(log.read_bytes()) if trace else cpu_ticks(stat.read_text())
 
         before = counter()
         started = time.monotonic_ns()
         time.sleep(seconds)
         elapsed = time.monotonic_ns() - started
-        delta = counter() - before
+        after = counter()
+        if gpu_node:
+            return {"wall_ns": elapsed, "game_drm_engine_ns": drm_engine_delta(before, after),
+                    "drm_driver": sorted({identity[0] for identity in before})}
+        delta = after - before
         if trace:
             return {"wall_ns": elapsed, "non_null_buffer_attachments": delta}
         hz = os.sysconf("SC_CLK_TCK")
@@ -134,8 +184,11 @@ def pause_probe(app, send, log, read_position, *, trace):
     send("Ws")
     if read_position("save after resuming again") == paused_at:
         raise RuntimeError("Fresh movement failed after the pause interval")
+    if gpu_node and not any(moving["game_drm_engine_ns"].values()):
+        raise RuntimeError("Moving workload did not increment GPU engine counters")
+    renderer = "hardware GL" if gpu_node else "software GL"
     print(json.dumps({
-        "workload": "moving versus focused escape pause on isolated software Wayland",
+        "workload": f"moving versus focused escape pause on isolated {renderer} Wayland",
         "wayland_client_debug": trace,
         "moving": moving,
         "paused": paused,
@@ -313,8 +366,10 @@ def main(mode, game, socket, work):
         app_args = [timing_flags[mode]] if mode in timing_flags else []
         app, app_id = open_game(*app_args, env=game_env)
 
-        if mode in ("pause-report", "pause-buffers"):
-            pause_probe(app, send, work / "game.log", read_position, trace=mode == "pause-buffers")
+        if mode in ("pause-report", "pause-buffers", "pause-gpu"):
+            gpu_node = os.environ["OCHRE_DRM_RENDER_NODE"] if mode == "pause-gpu" else None
+            pause_probe(app, send, work / "game.log", read_position,
+                        trace=mode == "pause-buffers", gpu_node=gpu_node)
             finish_keyboard()
             return
         if mode in timing_flags:
