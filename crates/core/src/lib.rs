@@ -524,6 +524,63 @@ mod tests {
     }
 
     #[test]
+    fn collision_rejects_crossing_each_world_boundary() {
+        let mut g = Game::new(0);
+        g.voxels.fill(0);
+        let centre = 10 * S + S / 2;
+        let upper_eye_room = (H + 9) * S - BODY;
+        for (legal, outside) in [
+            ([R, S, centre], [R - 1, S, centre]),
+            ([centre, 0, centre], [centre, -1, centre]),
+            ([centre, S, R], [centre, S, R - 1]),
+            ([W * S - R, S, centre], [W * S - R + 1, S, centre]),
+            ([centre, S, W * S - R], [centre, S, W * S - R + 1]),
+            (
+                [centre, upper_eye_room, centre],
+                [centre, upper_eye_room + 1, centre],
+            ),
+        ] {
+            assert!(
+                !g.collides(legal),
+                "rejected boundary-adjacent pose {legal:?}"
+            );
+            assert!(g.collides(outside), "accepted outside pose {outside:?}");
+        }
+    }
+
+    #[test]
+    fn camera_uses_eye_height_and_cardinal_look_direction() {
+        let mut g = Game::new(87);
+        g.p = [10 * S, 3 * S, 8 * S];
+        g.pitch = 0;
+        let eye = 3.0 + EYE as f32 / S as f32;
+        assert_eq!(g.camera(), [10.0, eye, 8.0, 0.0, 0.0, 1.0]);
+        g.look(512, 0);
+        assert_eq!(g.camera(), [10.0, eye, 8.0, 1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn placing_above_the_top_layer_is_rejected_without_changing_the_world() {
+        let mut g = Game::new(0);
+        g.voxels.fill(0);
+        g.p = [10 * S + S / 2, (H + 1) * S, 10 * S + S / 2];
+        g.pitch = -995;
+        let top = index([10, H - 1, 10]).unwrap();
+        g.voxels[top] = Block::Chalk as u8;
+
+        let before = g.save();
+        let revision = g.revision();
+        assert!(!g.edit(Edit::Place(Block::Ochre)));
+        assert_eq!(g.save(), before);
+        assert_eq!(g.revision(), revision);
+
+        // The ray hit a real block: it is placement that crosses the boundary.
+        assert!(g.edit(Edit::Break));
+        assert_eq!(g.voxels[top], 0);
+        assert_eq!(g.revision(), revision + 1);
+    }
+
+    #[test]
     fn invalid_pose_metadata_and_embedded_player_are_rejected() {
         let g = Game::new(3);
         let good = g.save();
