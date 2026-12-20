@@ -62,6 +62,10 @@ fn load_game(path: &Path) -> Option<Game> {
     Game::load(&data)
 }
 fn atomic_write(path: &Path, data: &[u8]) -> io::Result<()> {
+    write_save(path, data, true)
+}
+
+fn write_save(path: &Path, data: &[u8], replace_existing: bool) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("Missing save folder"))?;
@@ -77,11 +81,51 @@ fn atomic_write(path: &Path, data: &[u8]) -> io::Result<()> {
         .open(&tmp)?;
     let prepared = f.write_all(data).and_then(|()| f.sync_all());
     drop(f);
-    let result = prepared.and_then(|()| fs::rename(&tmp, path));
-    if result.is_err() {
+    let result = prepared.and_then(|()| {
+        if replace_existing {
+            fs::rename(&tmp, path)
+        } else {
+            // Publish a complete save, but never replace a destination that appeared
+            // while preparing it. A separate existence check would race.
+            fs::hard_link(&tmp, path)
+        }
+    });
+    if result.is_err() || !replace_existing {
         let _ = fs::remove_file(tmp);
     }
     result
+}
+
+fn verify_backup(path: &Path) -> io::Result<Game> {
+    if !fs::metadata(path)?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Backup must be a regular file",
+        ));
+    }
+    load_game(path).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Backup is not a valid Ochre Reach world",
+        )
+    })
+}
+
+fn restore_backup(backup: &Path, destination: &Path) -> io::Result<()> {
+    let game = verify_backup(backup)?;
+    write_save(destination, &game.save(), false).map_err(|error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "Desktop save already exists at {}. Move it aside before restoring.",
+                    destination.display()
+                ),
+            )
+        } else {
+            error
+        }
+    })
 }
 
 const RESIZE_SMOKE_SIZES: [(u32, u32); 2] = [(640, 400), (1024, 640)];
@@ -117,6 +161,7 @@ impl ResizeSmoke {
 #[derive(Debug, Default)]
 struct Launch {
     backup: Option<PathBuf>,
+    restore: Option<PathBuf>,
     smoke: bool,
     hardware_gl_smoke: bool,
     resize_smoke: bool,
@@ -150,20 +195,30 @@ impl Launch {
                     result.hardware_gl_smoke = true;
                     result.input_timing = true;
                 }
-                Some("--preview-backup") if result.backup.is_none() => {
-                    let path = args.next().ok_or("--preview-backup needs a file path")?;
+                Some("--preview-backup" | "--restore-backup")
+                    if result.backup.is_none() && result.restore.is_none() =>
+                {
+                    let path = args.next().ok_or("Backup option needs a file path")?;
                     if path.is_empty() || path.to_str().is_some_and(|value| value.starts_with("--"))
                     {
-                        return Err("--preview-backup needs a file path");
+                        return Err("Backup option needs a file path");
                     }
-                    result.backup = Some(PathBuf::from(path));
+                    let path = Some(PathBuf::from(path));
+                    if arg == "--restore-backup" {
+                        result.restore = path;
+                    } else {
+                        result.backup = path;
+                    }
                 }
                 _ => {
                     return Err(
-                        "Usage: ochre-desktop [--preview-backup FILE] [--smoke | --smoke-resize]",
+                        "Usage: ochre-desktop [--preview-backup FILE | --restore-backup FILE] [--smoke | --smoke-resize]",
                     );
                 }
             }
+        }
+        if result.restore.is_some() && result.smoke {
+            return Err("--restore-backup cannot be used with a diagnostic mode");
         }
         Ok(result)
     }
@@ -172,20 +227,8 @@ impl Launch {
         let Some(path) = &self.backup else {
             return Ok(startup_game(if self.smoke { None } else { save_path() }));
         };
-        if !fs::metadata(path)?.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Backup must be a regular file",
-            ));
-        }
-        let game = load_game(path).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Backup is not a valid Ochre Reach world",
-            )
-        })?;
         // Never save to the imported backup or the normal local save in this mode.
-        Ok((game, None))
+        Ok((verify_backup(path)?, None))
     }
 }
 
@@ -608,6 +651,12 @@ fn startup_game(mut path: Option<PathBuf>) -> (Game, Option<PathBuf>) {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let launch = Launch::parse(std::env::args_os().skip(1)).map_err(io::Error::other)?;
+    if let Some(backup) = &launch.restore {
+        let destination = save_path().ok_or_else(|| io::Error::other("No desktop save folder"))?;
+        restore_backup(backup, &destination)?;
+        println!("Restored desktop save: {}", destination.display());
+        return Ok(());
+    }
     let (game, path) = launch.open_world()?;
     let mut app = new_app(game, path, launch.smoke);
     app.hardware_gl_smoke = launch.hardware_gl_smoke;
@@ -838,6 +887,69 @@ mod tests {
             io::ErrorKind::InvalidData
         );
         assert_eq!(fs::read(archive)?, b"bad backup");
+        Ok(())
+    }
+
+    #[test]
+    fn restore_argument_cannot_be_combined_with_preview_or_diagnostics() {
+        let flags = ["--restore-backup", "from browser.ocr"].map(OsString::from);
+        let launch = Launch::parse(flags).unwrap();
+        assert_eq!(launch.restore, Some(PathBuf::from("from browser.ocr")));
+        for invalid in [
+            vec!["--restore-backup"],
+            vec!["--restore-backup", "--smoke"],
+            vec!["--restore-backup", "island.ocr", "--smoke"],
+            vec!["--smoke", "--restore-backup", "island.ocr"],
+            vec!["--preview-backup", "a.ocr", "--restore-backup", "b.ocr"],
+            vec!["--restore-backup", "a.ocr", "--preview-backup", "b.ocr"],
+        ] {
+            assert!(Launch::parse(invalid.into_iter().map(OsString::from)).is_err());
+        }
+    }
+
+    #[test]
+    fn restore_preserves_backup_and_refuses_to_replace_any_existing_save() -> io::Result<()> {
+        let folder = TestFolder::new()?;
+        let archive = folder.0.join("browser.ocr");
+        let destination = folder.0.join("local").join("island.save");
+        let original = Game::new(87).save();
+        fs::write(&archive, &original)?;
+        restore_backup(&archive, &destination)?;
+        assert_eq!(fs::read(&destination)?, original);
+        assert_eq!(fs::read(&archive)?, original);
+        assert_eq!(startup_game(Some(destination.clone())).0.save(), original);
+
+        let second = Game::new(88).save();
+        fs::write(&archive, &second)?;
+        assert_eq!(
+            restore_backup(&archive, &destination).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(&destination)?, original);
+        assert_eq!(fs::read(&archive)?, second);
+        assert_eq!(fs::read_dir(destination.parent().unwrap())?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_or_oversized_restore_does_not_create_a_save_or_its_directory() -> io::Result<()> {
+        let folder = TestFolder::new()?;
+        let archive = folder.0.join("browser.ocr");
+        let destination = folder.0.join("local").join("island.save");
+        fs::write(&archive, b"truncated")?;
+        assert_eq!(
+            restore_backup(&archive, &destination).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        let mut oversized = fs::File::create(&archive)?;
+        oversized.write_all(&Game::new(87).save())?;
+        oversized.set_len(MAX_SAVE + 1)?;
+        drop(oversized);
+        assert_eq!(
+            restore_backup(&archive, &destination).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(!destination.parent().unwrap().exists());
         Ok(())
     }
 
