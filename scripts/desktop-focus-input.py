@@ -155,37 +155,38 @@ def alternating_walk(send, sleep=time.sleep):
     send("W")
 
 
-def pause_probe(app, send, log, read_position, *, trace, gpu_node=None, sustained=False):
+def sample_resources(app, work, *, trace=False, log=None, gpu_node=None):
     proc = Path(f"/proc/{app.pid}")
 
-    def sample(work):
-        def counter():
-            if app.poll() is not None:
-                raise RuntimeError("Desktop exited during the pause probe")
-            if trace:
-                return attached_buffers(log.read_bytes()), None
-            cpu = cpu_ticks((proc / "stat").read_text())
-            return cpu, read_game_drm(app.pid, gpu_node) if gpu_node else None
-
-        before, drm_before = counter()
-        started = time.monotonic_ns()
-        work()
-        elapsed = time.monotonic_ns() - started
-        after, drm_after = counter()
-        delta = after - before
-        if delta < 0:
-            raise RuntimeError("Game activity counter went backward")
+    def counter():
+        if app.poll() is not None:
+            raise RuntimeError("Desktop exited during the pause probe")
         if trace:
-            return {"wall_ns": elapsed, "non_null_buffer_attachments": delta}
-        hz = os.sysconf("SC_CLK_TCK")
-        report = {"wall_ns": elapsed, "process_cpu_ticks": delta, "ticks_per_second": hz,
-                  "percent_of_one_cpu": 100 * delta * 1e9 / hz / elapsed,
-                  **process_memory((proc / "status").read_text())}
-        if gpu_node:
-            report["game_drm_engine_ns"] = drm_engine_delta(drm_before, drm_after)
-            report["drm_driver"] = sorted({identity[0] for identity in drm_before})
-        return report
+            return attached_buffers(log.read_bytes()), None
+        cpu = cpu_ticks((proc / "stat").read_text())
+        return cpu, read_game_drm(app.pid, gpu_node) if gpu_node else None
 
+    before, drm_before = counter()
+    started = time.monotonic_ns()
+    work()
+    elapsed = time.monotonic_ns() - started
+    after, drm_after = counter()
+    delta = after - before
+    if delta < 0:
+        raise RuntimeError("Game activity counter went backward")
+    if trace:
+        return {"wall_ns": elapsed, "non_null_buffer_attachments": delta}
+    hz = os.sysconf("SC_CLK_TCK")
+    report = {"wall_ns": elapsed, "process_cpu_ticks": delta, "ticks_per_second": hz,
+              "percent_of_one_cpu": 100 * delta * 1e9 / hz / elapsed,
+              **process_memory((proc / "status").read_text())}
+    if gpu_node:
+        report["game_drm_engine_ns"] = drm_engine_delta(drm_before, drm_after)
+        report["drm_driver"] = sorted({identity[0] for identity in drm_before})
+    return report
+
+
+def pause_probe(app, send, log, read_position, *, trace, gpu_node=None, sustained=False):
     send("s")
     initial = read_position("save before resuming")
     if trace:
@@ -193,10 +194,10 @@ def pause_probe(app, send, log, read_position, *, trace, gpu_node=None, sustaine
     if sustained:
         send("r")
         time.sleep(0.35)
-        moving = sample(lambda: alternating_walk(send))
+        moving = sample_resources(app, lambda: alternating_walk(send), trace=trace, log=log, gpu_node=gpu_node)
     else:
         send("rw")
-        moving = sample(lambda: time.sleep(1.0))
+        moving = sample_resources(app, lambda: time.sleep(1.0), trace=trace, log=log, gpu_node=gpu_node)
     send("s")
     before_pause = read_position("save while moving")
     if before_pause == initial:
@@ -208,7 +209,7 @@ def pause_probe(app, send, log, read_position, *, trace, gpu_node=None, sustaine
     if trace:
         wait_for(lambda: attached_buffers(log.read_bytes()) > before_panel or None, "pause panel buffer")
     time.sleep(0.35)
-    paused = sample(lambda: time.sleep(5.0))
+    paused = sample_resources(app, lambda: time.sleep(5.0), trace=trace, log=log, gpu_node=gpu_node)
     send("s")
     if read_position("save after steady pause") != paused_at:
         raise RuntimeError("Player moved while the app was paused")
@@ -323,6 +324,23 @@ def frame_pacing(app, send, log, read_position, node):
     }))
 
 
+def alternating_edits(send, sleep=time.sleep):
+    for _ in range(20):
+        send("c")
+        sleep(0.25)
+        send("p")
+        sleep(0.25)
+    send("c")
+    sleep(0.25)
+
+
+def removed_voxel(before, after):
+    changes = [(i, a, b) for i, (a, b) in enumerate(zip(before, after, strict=True)) if a != b]
+    if len(changes) != 1 or changes[0][1] not in range(1, 7) or changes[0][2] != 0:
+        raise RuntimeError("Expected exactly one solid voxel to be removed")
+    return changes[0][0]
+
+
 def main(mode, game, socket, work):
     if Path(socket).parent != work / "run" or os.environ.get("XDG_DATA_HOME") != str(work / "data"):
         raise RuntimeError("Need the smoke harness's private compositor and data directory")
@@ -388,12 +406,12 @@ def main(mode, game, socket, work):
         if keyboard_socket.parent != work / "run" or not keyboard_socket.is_socket():
             raise RuntimeError("Missing private Wayland socket")
         helper_args = [work / "keyboard", keyboard_socket]
-        if mode == "save-lifecycle":
+        if mode in ("save-lifecycle", "hardware-gl-edit-report"):
             helper_args.append("--pointer")
         keys = subprocess.Popen(helper_args, stdin=subprocess.PIPE)
         processes.append(keys)
         # Wayland exposes the seat's keyboard capability before the game maps.
-        needed = {"keyboard", "pointer"} if mode == "save-lifecycle" else {"keyboard"}
+        needed = {"keyboard", "pointer"} if mode in ("save-lifecycle", "hardware-gl-edit-report") else {"keyboard"}
         wait_for(lambda: needed.issubset(d.get("type") for d in sway("-t", "get_inputs")),
                  "private input devices")
         def send(commands):
@@ -420,6 +438,51 @@ def main(mode, game, socket, work):
 
         timing_flags = {"timing": "--input-timing", "hardware-timing": "--hardware-gl-input-timing"}
         game_env = {k: v for k, v in os.environ.items() if k != "WAYLAND_DEBUG"}
+        if mode == "hardware-gl-edit-report":
+            app, _ = open_game(env=game_env)
+            close_game(app)
+            aim = bytearray(save.read_bytes())
+            if len(aim) != 55324 or aim[:4] != b"OCR1":
+                raise RuntimeError("Unexpected edit workload save format")
+            struct.pack_into("<i", aim, 24, -645)
+            save.write_bytes(aim)
+            read_position("staged fixture before first F5")
+            app, _ = open_game(env=game_env)
+            send("m")
+            time.sleep(0.15)
+            send("r")
+            time.sleep(0.35)
+
+            def snapshot(label):
+                send("s")
+                read_position(label)
+                return save.read_bytes()[28:]
+
+            send("c")
+            time.sleep(0.5)
+            broken = snapshot("warm-up break")
+            index = removed_voxel(aim[28:], broken)
+            send("p")
+            time.sleep(0.5)
+            prepared = snapshot("warm-up placement")
+            expected = bytearray(broken)
+            expected[index] = 1  # Default desktop material: Ochre.
+            if prepared != expected:
+                raise RuntimeError("Warm-up placement did not restore the same voxel")
+            time.sleep(0.35)
+            node = os.environ["OCHRE_DRM_RENDER_NODE"]
+            report = sample_resources(app, lambda: alternating_edits(send), gpu_node=node)
+            if snapshot("timed edit result") != broken:
+                raise RuntimeError("Timed sequence did not finish on the verified broken voxel")
+            if not any(report["game_drm_engine_ns"].values()):
+                raise RuntimeError("Edit workload did not increment GPU engine counters")
+            close_game(app)
+            finish_keyboard()
+            print(json.dumps({"workload": "stationary hardware GL block editing",
+                              "break_inputs": 21, "place_inputs": 20,
+                              "interval_s": 0.25, "resources": report}))
+            return
+
         if mode == "save-lifecycle":
             baseline_data = work / "baseline-data"
             baseline_data.mkdir()

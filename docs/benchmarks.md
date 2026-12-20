@@ -307,6 +307,31 @@ was 101.4–101.9 MiB, unchanged after each pause. The pause samples
 added no CPU ticks or GPU engine time at the counters' resolution.
 These are per-process baselines, not acceptance thresholds.
 
+### Linux block-edit resource report
+
+Run against the same default release as the walking baseline:
+
+```sh
+scripts/smoke-desktop-linux.sh --hardware-gl-edit-report /dev/dri/renderD128 target/release/ochre-desktop
+```
+
+A disposable save starts with a fixed aim at terrain. The private
+Wayland pointer warms one break/place pair and verifies that placement
+replaces the same voxel. The timed stationary workload sends 21 break
+and 20 place inputs at 250 ms intervals and must finish with the expected
+voxel removed. The report samples CPU ticks, process RSS and per-engine
+GPU time. Saves and warm-up are excluded. The counts are inputs sent and
+the checks verify the warm-up and final voxel states, not individual edit
+latency or every intermediate presentation.
+
+On Dec 20, three fresh Omarchy ARM64 runs (Apple M1 Pro hardware GL/Aurora,
+Rust 1.100.1, release source `28c514e`) took about 10.25 seconds and used
+0.39–0.68% of one CPU core, with 98.8–99.3 MiB game-process RSS. Recorded
+GPU engine time was 2.98–3.29 ms vertex, 2.53–2.64 ms fragment, and
+3.55–3.67 ms compute per run. This workload stands still between edits,
+so it should not be used to infer the incremental cost of editing while
+walking, or compared as a per-frame cost.
+
 ### Linux hardware GL buffer-commit pacing
 
 Run the default release binary in a disposable Sway session with an
