@@ -20,7 +20,7 @@ Open the reported localhost URL. Click **Enter island**, use **WASD** to move, t
 cargo run --locked --release -p ochre-desktop
 ```
 
-On desktop, **Enter** or a left click starts or resumes play. **Esc** or switching away pauses the game and releases the mouse. Use **WASD** or arrows to move, **Space** to jump, and the mouse or **IJKL** to aim. **F/G** break/place, **1–5** pick a material, and **F5** saves. The crosshair ring marks a breakable block. Letter bindings use US QWERTY key positions. Quitting normally also saves. The desktop client uses winit and raw wgpu. Gameplay and save bytes are shared with the browser; the native and browser renderers are independent. The palette, crosshair, and pause panel are rendered in wgpu, not a desktop widget toolkit.
+On desktop, **Enter** or a left click starts or resumes play. **Esc** or switching away pauses the game and releases the mouse. Use **WASD** or arrows to move, **Space** to jump, and the mouse or **IJKL** to aim. **F/G** break/place, **1–5** pick a material, and **F5** saves. Press **F6** while paused to cycle mouse sensitivity through Slow, Normal, and Fast. The setting is stored separately from the world and does not change keyboard or controller aim. The crosshair ring marks a breakable block. Letter bindings use US QWERTY key positions. Quitting normally also saves. The desktop client uses winit and raw wgpu. Gameplay and save bytes are shared with the browser; the native and browser renderers are independent. The palette, crosshair, and pause panel are rendered in wgpu, not a desktop widget toolkit.
 
 ### If the browser cannot read an old save
 

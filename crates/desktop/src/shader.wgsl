@@ -57,16 +57,18 @@ struct HudVertex {
             return HudVertex(vec4f(ring * 2.0 / cam.hud.xy, 0, 1),
                 vec4f(0.99,0.76,0.32,1), ring, 3u);
         }
-        let panel = quad[v] * vec2f(288, 92);
-        let ratio = min(1.0, min(cam.hud.x / 306.0, cam.hud.y / 112.0));
-        return HudVertex(vec4f(panel * ratio * 2.0 / cam.hud.xy, 0, 1), vec4f(0.04, 0.07, 0.07, 0.97), panel, select(1u,2u,cam.hud.w > 0.5));
+        let panel = quad[v] * vec2f(288, 110);
+        let ratio = min(1.0, min(cam.hud.x / 306.0, cam.hud.y / 130.0));
+        // Kind 4–9 encodes the pause panel's speed and optional controller hint.
+        let kind = 4u + 2u * u32(cam.eye.w) + select(0u, 1u, cam.hud.w > 0.5);
+        return HudVertex(vec4f(panel * ratio * 2.0 / cam.hud.xy, 0, 1), vec4f(0.04, 0.07, 0.07, 0.97), panel, kind);
     }
     return HudVertex(vec4f((center+quad[v]*size)*2.0/cam.hud.xy,0,1),color,vec2f(0),0u);
 }
 // Original 5x5 lettering, packed top-left to bottom-right.
 fn letter(pixel: vec2i, glyph: u32) -> bool {
     if any(pixel < vec2i(0)) || any(pixel >= vec2i(5)) { return false; }
-    let masks = array<u32,13>(0x0000000u, 0x0e8fe31u, 0x1e8c63eu, 0x1f87a1fu, 0x108421fu, 0x11cd671u, 0x0e8c62eu, 0x1e8fa10u, 0x1e8fa51u, 0x0f8383eu, 0x1f21084u, 0x118c62eu, 0x1151084u);
+    let masks = array<u32,20>(0x0000000u, 0x0e8fe31u, 0x1e8c63eu, 0x1f87a1fu, 0x108421fu, 0x11cd671u, 0x0e8c62eu, 0x1e8fa10u, 0x1e8fa51u, 0x0f8383eu, 0x1f21084u, 0x118c62eu, 0x1151084u, 0x1f87a10u, 0x0c87a2eu, 0x11dd631u, 0x11cd671u, 0x0e8c62eu, 0x108421fu, 0x118d771u);
     return ((masks[glyph] >> (24u-u32(pixel.x+5*pixel.y))) & 1u) != 0u;
 }
 
@@ -81,7 +83,7 @@ fn letter(pixel: vec2i, glyph: u32) -> bool {
         return h.color;
     }
     let top = vec2i(floor((vec2f(h.panel.x, -h.panel.y)+vec2f(72,33))/4.0));
-    let pad = h.kind == 2u;
+    let pad = (h.kind - 4u) % 2u == 1u;
     let bottom = vec2i(floor((vec2f(h.panel.x, -h.panel.y)+vec2f(select(78.0,84.0,pad),-9.0))/2.0));
     if top.x >= 0 && top.x < 36 {
         let heading = array<u32,6>(7u, 1u, 11u, 9u, 3u, 2u);
@@ -95,6 +97,22 @@ fn letter(pixel: vec2i, glyph: u32) -> bool {
             return vec4f(0.93,0.91,0.81,1);
         }
     }
-    if abs(h.panel.x) > 142 || abs(h.panel.y) > 44 { return vec4f(0.65,0.38,0.18,1); }
+    let speed = vec2i(floor((vec2f(h.panel.x, -h.panel.y)+vec2f(90,-30))/2.0));
+    if speed.x >= 0 && speed.x < 90 {
+        let prefix = array<u32,9>(13u,14u,0u,15u,17u,11u,9u,3u,0u);
+        let names = array<u32,18>(
+            9u,18u,17u,19u,0u,0u,
+            16u,17u,8u,15u,1u,18u,
+            13u,1u,9u,10u,0u,0u);
+        let index = u32(speed.x/6);
+        var glyph = 0u;
+        if index < 9u {
+            glyph = prefix[index];
+        } else {
+            glyph = names[6u*((h.kind-4u)/2u)+index-9u];
+        }
+        if letter(vec2i(speed.x%6,speed.y),glyph) { return vec4f(0.93,0.91,0.81,1); }
+    }
+    if abs(h.panel.x) > 142 || abs(h.panel.y) > 53 { return vec4f(0.65,0.38,0.18,1); }
     return h.color;
 }

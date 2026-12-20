@@ -3,6 +3,12 @@ use std::sync::Arc;
 use wgpu as g;
 use winit::window::Window;
 
+#[derive(Clone, Copy)]
+pub struct PauseHud {
+    pub controller_ready: bool,
+    pub mouse_speed: u8,
+}
+
 pub struct Gpu {
     instance: g::Instance,
     surface: g::Surface<'static>,
@@ -196,8 +202,7 @@ impl Gpu {
         window: &Arc<Window>,
         game: &Game,
         selected: usize,
-        paused: bool,
-        controller_ready: bool,
+        pause: Option<PauseHud>,
     ) -> Result<Option<(u32, u32)>, g::CreateSurfaceError> {
         let frame = match self.surface.get_current_texture() {
             g::CurrentSurfaceTexture::Success(f) | g::CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -230,12 +235,12 @@ impl Gpu {
             self.revision = Some(game.revision());
         }
         let [x, y, z, a, b, c] = game.camera();
-        let break_target = !paused && game.has_break_target();
+        let break_target = pause.is_none() && game.has_break_target();
         let u = [
             x,
             y,
             z,
-            0.0,
+            pause.map_or(0.0, |hud| f32::from(hud.mouse_speed)),
             a,
             b,
             c,
@@ -243,7 +248,7 @@ impl Gpu {
             self.config.width as f32,
             self.config.height as f32,
             selected as f32,
-            f32::from(u8::from(controller_ready)),
+            f32::from(u8::from(pause.is_some_and(|hud| hud.controller_ready))),
         ];
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&u));
@@ -281,7 +286,14 @@ impl Gpu {
             pass.draw(0..self.count, 0..1);
             pass.set_pipeline(&self.hud);
             // The extra HUD quad is either Pause or the aiming ring, never both.
-            pass.draw(0..6, 0..if paused || break_target { 13 } else { 12 });
+            pass.draw(
+                0..6,
+                0..if pause.is_some() || break_target {
+                    13
+                } else {
+                    12
+                },
+            );
         }
         self.queue.submit(Some(encoder.finish()));
         window.pre_present_notify();
