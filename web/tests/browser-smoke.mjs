@@ -145,12 +145,13 @@ try {
   assert.equal(await evaluate('document.title'), 'Ochre Reach · Island Workshop');
   assert.equal(await evaluate("document.querySelector('#save').getBoundingClientRect().right <= innerWidth"),true);
   assert.equal(await evaluate("document.querySelector('canvas').getContext('webgl2').getError()"),0);
-  const position=()=>evaluate(`(() => {
+  const savedPose=(offsets=[4,12,20])=>evaluate(`(() => {
     document.querySelector('#save').click();
     const raw=atob(localStorage.getItem('ochre-reach:world:v1'));
     const view=new DataView(Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer);
-    return [4,12,20].map(offset=>view.getInt32(offset,true));
+    return ${JSON.stringify(offsets)}.map(offset=>view.getInt32(offset,true));
   })()`);
+  const position=()=>savedPose();
   const playing=()=>evaluate("document.querySelector('#game').hasAttribute('data-playing')");
   async function pauseAndResumeTouch(){
     assert.ok(await evaluate("document.querySelector('#touch-pause')?.getBoundingClientRect().width>0"),'Touch Pause is not visible while playing');
@@ -181,15 +182,38 @@ try {
     await retry(playing,'Landscape touch did not enter play');
     await pauseAndResumeTouch();
     await assertFits('.touch button, .header-actions button, #palette button');
+    const touch=(type,touchPoints=[])=>send('Input.dispatchTouchEvent',{type,touchPoints});
+    const forward={...await centerOf('[data-key="KeyW"]'),id:1};
+    const look=await evaluate(`(() => {
+      const canvas=document.querySelector('#game canvas');
+      for(let y=60;y<innerHeight;y+=16)
+        for(let x=96;x<innerWidth-65;x+=16)
+          if(document.elementFromPoint(x,y)===canvas && document.elementFromPoint(x+64,y)===canvas)
+            return {x,y,id:2};
+      return null;
+    })()`);
+    assert.ok(look,'No clear canvas area for a second finger');
     const spawn=await position();
-    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[await centerOf('[data-key="KeyW"]')]});
+    await touch('touchStart',[forward]);
     await retry(async()=>moved(await position(),spawn),'Landscape Forward did not move the player');
-    await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    const [yaw]=await savedPose([20]);
+    await touch('touchStart',[forward,look]);
+    await touch('touchMove',[forward,{...look,x:look.x+64}]);
+    await retry(async()=>(await savedPose([20]))[0]!==yaw,'Second finger did not turn the camera while Forward was held');
+    const afterLook=await position();
+    await retry(async()=>moved(await position(),afterLook),'Forward stopped while the look finger was down');
+    await touch('touchCancel');
+    const cancelled=await position();
+    await wait(160);
+    assert.deepEqual(await position(),cancelled,'Walking continued after touch cancellation');
+    await touch('touchStart',[forward]);
+    await retry(async()=>moved(await position(),cancelled),'Fresh Forward did not work after touch cancellation');
+    await touch('touchEnd');
     await send('Emulation.setDeviceMetricsOverride',{width:740,height:390,deviceScaleFactor:1,mobile:true});
     await retry(()=>evaluate('innerWidth===740&&innerHeight===390'),'Larger landscape viewport did not resize');
     await assertFits('.touch button, .header-actions button, #palette button');
     assert.deepEqual(failures,[]);
-    console.log('Touch landscape check passed: Pause and resume worked, all gameplay buttons fit, and Forward moved the player.');
+    console.log('Touch landscape check passed: Pause and resume worked, buttons fit, two fingers walked and turned together, and input recovered after touch cancellation.');
   }else if(background){
     const hidden=()=>evaluate('document.hidden');
     const touch=(type,touchPoints=[])=>send('Input.dispatchTouchEvent',{type,touchPoints});
