@@ -330,6 +330,16 @@ try {
     };
     const changed=(before,after)=>Array.from(before,(value,i)=>value!==after[i]?i:-1).filter(i=>i>=0);
     const beforeBreak=await voxels();
+    async function assertEditKeysIgnored(expected,label,modifiers=0){
+      for(const code of ['KeyF','KeyG']){
+        for(const type of ['keyDown','keyUp']){
+          await send('Input.dispatchKeyEvent',{type,code,key:code.at(-1).toLowerCase(),modifiers});
+        }
+        assert.equal(await voxels(),expected,`${label}: ${code} edited the island`);
+      }
+    }
+    // Alt, Control, and Meta are not edit commands.
+    for(const modifiers of [1,2,4])await assertEditKeysIgnored(beforeBreak,'Modified shortcut',modifiers);
     await send('Input.dispatchKeyEvent',{type:'keyDown',code:'KeyF',key:'f',autoRepeat:true});
     await key('keyUp','KeyF');
     assert.equal(await voxels(),beforeBreak,'A repeated F keydown edited the island');
@@ -427,12 +437,13 @@ try {
 
     const dialogOpen=()=>evaluate("document.querySelector('#restore-dialog').open");
     await send('Page.setInterceptFileChooserDialog',{enabled:true});
-    async function openRestore(){
+    async function openRestore({waitForDialog=true}={}){
       await tabTo('restore');
       chooserNode=undefined;
       await menuKey('Enter',13);
       const backendNodeId=await retry(()=>chooserNode,'Keyboard Restore did not open a file chooser');
       await send('DOM.setFileInputFiles',{backendNodeId,files:[fixture]});
+      if(!waitForDialog)return;
       await retry(dialogOpen,'Valid keyboard Restore did not open confirmation');
       assert.equal(await focused(),'restore-cancel','Confirmation must initially focus the safe action');
     }
@@ -449,6 +460,33 @@ try {
     await retry(async()=>!(await dialogOpen()),'Enter did not close the confirmed restore');
     assert.equal(await saved(),replacement.toString('base64'),'Keyboard Replace did not commit the exact backup');
     console.log('Browser keyboard menu passed: Tab reached Restore, Cancel preserved the save and returned focus, and Replace restored exact bytes.');
+    const beforePausedKeys=await voxels();
+    await assertEditKeysIgnored(beforePausedKeys,'Paused menu');
+    // Deliver a valid file through the chooser, but defer its asynchronous read.
+    await evaluate(`(() => {
+      const read=File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer=async function(){
+        File.prototype.arrayBuffer=read;
+        const bytes=await read.call(this);
+        await new Promise(resolve=>{window.ochreFinishRestoreRead=resolve;});
+        return bytes;
+      };
+    })()`);
+    await openRestore({waitForDialog:false});
+    await retry(()=>evaluate("typeof window.ochreFinishRestoreRead==='function'"),'Restore read did not reach its test barrier');
+    assert.equal(await dialogOpen(),false);
+    await enter();
+    await evaluate('window.ochreFinishRestoreRead()');
+    await retry(dialogOpen,'Delayed file did not open confirmation');
+    await retry(async()=>!(await playing()) && !(await locked()),'Delayed Restore did not pause and release the mouse');
+    assert.equal(await focused(),'restore-cancel','Delayed confirmation must initially focus Cancel');
+    await assertEditKeysIgnored(beforePausedKeys,'Restore confirmation');
+    await menuKey('Enter',13);
+    await retry(async()=>!(await dialogOpen()),'Cancel did not close delayed confirmation');
+    assert.equal(await playing(),false,'Cancel resumed play behind the menu');
+    assert.equal(await voxels(),beforePausedKeys,'An edit key changed the island during confirmation');
+    console.log('Browser restore input guard passed: modifiers and paused menus ignored edits, and a delayed backup paused active play before confirming.');
+
 
     assert.deepEqual(failures,[]);
     console.log('Browser desktop controls passed: pointer lock, keyboard move/release, mouse look, pause and fresh input.');
