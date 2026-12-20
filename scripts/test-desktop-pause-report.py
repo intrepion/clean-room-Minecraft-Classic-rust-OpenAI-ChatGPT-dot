@@ -7,6 +7,16 @@ probe = runpy.run_path(str(Path(__file__).with_name("desktop-focus-input.py")))
 
 
 class PauseCounters(unittest.TestCase):
+    def test_edit_fixture_alternates_and_ends_on_one_removed_voxel(self):
+        events = []
+        probe["alternating_edits"](events.append, events.append)
+        self.assertEqual(events, ["c", 0.25, "p", 0.25] * 20 + ["c", 0.25])
+        removed = probe["removed_voxel"]
+        self.assertEqual(removed(bytes([0, 2, 1]), bytes([0, 0, 1])), 1)
+        for changed in (bytes([0, 2, 1]), bytes([0, 1, 1]), bytes([0, 0, 0])):
+            with self.assertRaises(RuntimeError):
+                removed(bytes([0, 2, 1]), changed)
+
     def test_repeatable_walk_alternates_and_releases_the_final_key(self):
         events = []
         probe["alternating_walk"](events.append, events.append)

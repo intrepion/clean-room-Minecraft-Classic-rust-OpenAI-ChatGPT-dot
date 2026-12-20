@@ -30,10 +30,10 @@ elif [[ ${1:-} == --save-lifecycle ]]; then
   for tool in cc pkg-config python3; do
     command -v "$tool" >/dev/null || { echo "Desktop save checks require $tool." >&2; exit 2; }
   done
-elif [[ ${1:-} == --pause-report || ${1:-} == --pause-buffers || ${1:-} == --pause-gpu || ${1:-} == --hardware-gl-frame-pacing || ${1:-} == --hardware-gl-walk-report ]]; then
+elif [[ ${1:-} == --pause-report || ${1:-} == --pause-buffers || ${1:-} == --pause-gpu || ${1:-} == --hardware-gl-frame-pacing || ${1:-} == --hardware-gl-walk-report || ${1:-} == --hardware-gl-edit-report ]]; then
   pause_mode=${1#--}
   shift
-  if [[ $pause_mode == pause-gpu || $pause_mode == hardware-gl-frame-pacing || $pause_mode == hardware-gl-walk-report ]]; then
+  if [[ $pause_mode == pause-gpu || $pause_mode == hardware-gl-frame-pacing || $pause_mode == hardware-gl-walk-report || $pause_mode == hardware-gl-edit-report ]]; then
     require_render_node "${1:-}"
     shift
   fi
@@ -69,7 +69,7 @@ elif [[ ${1:-} == --report || ${1:-} == --hardware-gl-report ]]; then
   command -v python3 >/dev/null || { echo "Report mode requires Python 3" >&2; exit 2; }
 fi
 if [[ $# != 1 || ! -x $1 || -d $1 ]]; then
-  echo "Usage: $0 [--report launches | --hardware-gl-report NODE launches | --resize | --focus-input | --save-lifecycle | --pause-report | --pause-buffers | --pause-gpu NODE | --hardware-gl-frame-pacing NODE | --hardware-gl-walk-report NODE | --input-timing | --hardware-gl-input-timing NODE | --preview-backup FILE] path/to/release/ochre-desktop" >&2
+  echo "Usage: $0 [--report launches | --hardware-gl-report NODE launches | --resize | --focus-input | --save-lifecycle | --pause-report | --pause-buffers | --pause-gpu NODE | --hardware-gl-frame-pacing NODE | --hardware-gl-walk-report NODE | --hardware-gl-edit-report NODE | --input-timing | --hardware-gl-input-timing NODE | --preview-backup FILE] path/to/release/ochre-desktop" >&2
   exit 2
 fi
 game=$(realpath -- "$1")

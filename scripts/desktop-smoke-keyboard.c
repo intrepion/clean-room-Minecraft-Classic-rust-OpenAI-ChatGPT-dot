@@ -129,12 +129,18 @@ int main(int argc, char **argv) {
             wl_proxy_marshal(pointer, 4);
             break;
         case 'c':
+        case 'p': {
             if (!pointer) return 2;
-            wl_proxy_marshal(pointer, 2, now_ms(), (uint32_t)BTN_LEFT, 1u);
+            uint32_t button = command == 'c' ? BTN_LEFT : BTN_RIGHT;
+            wl_proxy_marshal(pointer, 2, now_ms(), button, 1u);
             wl_proxy_marshal(pointer, 4);
-            wl_proxy_marshal(pointer, 2, now_ms(), (uint32_t)BTN_LEFT, 0u);
+            if (wl_display_roundtrip(display) < 0) return 2;
+            const struct timespec hold = { .tv_nsec = 20000000 };
+            nanosleep(&hold, NULL);
+            wl_proxy_marshal(pointer, 2, now_ms(), button, 0u);
             wl_proxy_marshal(pointer, 4);
             break;
+        }
         default: return 2;
         }
         if (wl_display_roundtrip(display) < 0) return 2;
