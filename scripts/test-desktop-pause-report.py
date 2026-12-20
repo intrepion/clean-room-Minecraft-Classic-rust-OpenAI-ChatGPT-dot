@@ -11,6 +11,16 @@ class PauseCounters(unittest.TestCase):
         fields = ["S"] + ["0"] * 10 + ["20", "3", "91", "17"]
         self.assertEqual(probe["cpu_ticks"]("123 (odd ) name) " + " ".join(fields)), 23)
 
+    def test_memory_reports_current_and_lifetime_peak_not_virtual_size(self):
+        read = probe["process_memory"]
+        self.assertEqual(read("VmSize: 4000 kB\nVmHWM:\t2000 kB\nVmRSS: 1000 kB\n"),
+                         {"rss_kib": 1000, "lifetime_peak_rss_kib": 2000})
+        for status in ("VmRSS: 1000 kB\n", "VmHWM: 2000 kB\nVmRSS: 1 MB\n",
+                       "VmHWM: 2000 kB\nVmRSS: 0 kB\n",
+                       "VmHWM: 2000 kB\nVmRSS: 1 kB\nVmRSS: 2 kB\n"):
+            with self.subTest(status=status), self.assertRaises(RuntimeError):
+                read(status)
+
     def test_only_non_null_surface_buffer_attachments_count(self):
         log = b"""
 [ 10.000]  -> wl_surface@32.commit()

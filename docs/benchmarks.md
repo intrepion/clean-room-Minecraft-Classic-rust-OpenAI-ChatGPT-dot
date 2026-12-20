@@ -269,6 +269,20 @@ The probe reads `/proc/<game-pid>/fdinfo` only for the selected render node, ded
 
 On Omarchy ARM64 (Apple M1 Pro, Aurora), three runs recorded 5.1–13.0 ms vertex, 15.4–18.5 ms fragment, and 2.9–4.7 ms compute engine time during each one-second movement sample. All three reported zero additional nanoseconds per engine during the steady five-second pause. These are game-client counters only, not whole-GPU utilization, compositor time, or display timing. Engine work can overlap; do not sum the counters into a utilization percentage.
 
+The same untraced probe also reports game-process user + system CPU ticks,
+resident memory at the end of each sample (`VmRSS`), and the peak since
+launch (`VmHWM`), excluding the compositor and other processes. `VmHWM` is
+not a per-phase peak; neither field measures GPU memory. Run
+`python3 -B scripts/test-desktop-pause-report.py` for parser and counter tests.
+
+On Dec 20, three fresh Omarchy ARM64 runs with the default release built
+from `801e2bc` (Rust 1.100.1, Apple M1 Pro hardware GL/Aurora) measured
+1, 2, and 1 CPU ticks during the one-second movement samples (10 ms per
+tick). Each five-second pause added zero CPU ticks and zero nanoseconds
+in the sampled GPU engines. Game-process RSS was 100.9–101.4 MiB at
+both sample endpoints, with no change within a run. These short samples
+do not establish a utilization or memory threshold.
+
 ### Linux hardware GL buffer-commit pacing
 
 Run the default release binary in a disposable Sway session with an
