@@ -2,6 +2,7 @@
 # Exercise the shipped desktop renderer without touching the user's session.
 set -euo pipefail
 report_count=
+render_node=
 resize=
 focus=
 input_timing=
@@ -25,17 +26,25 @@ elif [[ ${1:-} == --focus-input || ${1:-} == --input-timing ]]; then
   for tool in python3 cc pkg-config; do
     command -v "$tool" >/dev/null || { echo "Desktop input checks require $tool." >&2; exit 2; }
   done
-elif [[ ${1:-} == --report ]]; then
+elif [[ ${1:-} == --report || ${1:-} == --hardware-gl-report ]]; then
+  if [[ $1 == --hardware-gl-report ]]; then
+    render_node=${2:-}
+    if [[ ! $render_node =~ ^/dev/dri/renderD[0-9]+$ || ! -c $render_node || ! -r $render_node || ! -w $render_node ]]; then
+      echo "Supply an accessible DRM render node: --hardware-gl-report /dev/dri/renderD128 launches." >&2
+      exit 2
+    fi
+    shift
+  fi
   report_count=${2:-}
   if [[ ! $report_count =~ ^([1-9]|[12][0-9]|30)$ ]]; then
-    echo "Use --report with 1–30 measured launches." >&2
+    echo "Use 1–30 measured launches." >&2
     exit 2
   fi
   shift 2
   command -v python3 >/dev/null || { echo "Report mode requires Python 3" >&2; exit 2; }
 fi
 if [[ $# != 1 || ! -x $1 || -d $1 ]]; then
-  echo "Usage: $0 [--report launches | --resize | --focus-input | --input-timing | --preview-backup FILE] path/to/release/ochre-desktop" >&2
+  echo "Usage: $0 [--report launches | --hardware-gl-report NODE launches | --resize | --focus-input | --input-timing | --preview-backup FILE] path/to/release/ochre-desktop" >&2
   exit 2
 fi
 game=$(realpath -- "$1")
@@ -80,7 +89,15 @@ printf '%s\n' 'xwayland disable' 'output HEADLESS-1 mode 1280x720' >"$work/sway.
 if [[ -n $resize ]]; then
   printf '%s\n' 'default_border none' 'default_floating_border none' 'for_window [title="^Ochre Reach [|]"] floating enable' >>"$work/sway.conf"
 fi
-WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman   sway -c "$work/sway.conf" >"$work/compositor.log" 2>&1 &
+compositor_env=(WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1)
+game_env=(WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1)
+if [[ -n $render_node ]]; then
+  compositor_env+=(WLR_RENDERER=gles2 "WLR_RENDER_DRM_DEVICE=$render_node" LIBGL_ALWAYS_SOFTWARE=0)
+  game_env=(WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=0)
+else
+  compositor_env+=(WLR_RENDERER=pixman)
+fi
+env "${compositor_env[@]}" sway -c "$work/sway.conf" >"$work/compositor.log" 2>&1 &
 compositor=$!
 
 shopt -s nullglob
@@ -134,10 +151,11 @@ elif [[ -n $resize ]]; then
   printf '%s\n' 'desktop resize smoke: presented 640x400 and 1024x640'
 else
   args=(--smoke)
+  [[ -z $render_node ]] || args=(--smoke-hardware-gl)
   if [[ -n $backup ]]; then
     args+=(--preview-backup "$backup")
   fi
-  WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 timeout -k 2s 20s "$game" "${args[@]}" >"$work/game.log" 2>&1
+  env "${game_env[@]}" timeout -k 2s 20s "$game" "${args[@]}" >"$work/game.log" 2>&1
   if [[ -n $backup ]]; then
     grep -Fqx 'desktop smoke: loaded read-only backup' "$work/game.log"
   fi
@@ -152,8 +170,9 @@ if [[ -z $focus && -n $(find "$XDG_DATA_HOME" -mindepth 1 -print -quit) ]]; then
 fi
 
 if [[ -n $report_count ]]; then
-  WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 \
-    python3 -I "$(dirname -- "$0")/desktop-launch-report.py" "$game" "$report_count"
+  report_args=()
+  [[ -z $render_node ]] || report_args=(--hardware-gl)
+  env "${game_env[@]}" python3 -I "$(dirname -- "$0")/desktop-launch-report.py" "$game" "$report_count" "${report_args[@]}"
 elif [[ -z $resize && -z $focus && -z $input_timing ]]; then
   echo "desktop smoke: presented one frame"
 fi

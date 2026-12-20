@@ -118,6 +118,7 @@ impl ResizeSmoke {
 struct Launch {
     backup: Option<PathBuf>,
     smoke: bool,
+    hardware_gl_smoke: bool,
     resize_smoke: bool,
     #[cfg(feature = "input-timing")]
     input_timing: bool,
@@ -130,6 +131,10 @@ impl Launch {
         while let Some(arg) = args.next() {
             match arg.to_str() {
                 Some("--smoke") if !result.smoke => result.smoke = true,
+                Some("--smoke-hardware-gl") if !result.smoke && cfg!(target_os = "linux") => {
+                    result.smoke = true;
+                    result.hardware_gl_smoke = true;
+                }
                 Some("--smoke-resize") if !result.smoke => {
                     result.smoke = true;
                     result.resize_smoke = true;
@@ -195,6 +200,7 @@ struct App {
     #[cfg(feature = "gamepad")]
     controller: Option<gamepad::Controller>,
     smoke: bool,
+    hardware_gl_smoke: bool,
     resize_smoke: Option<ResizeSmoke>,
     #[cfg(feature = "input-timing")]
     input_timing: Option<input_timing::Probe>,
@@ -363,7 +369,11 @@ impl ApplicationHandler for App {
             Ok(w) => Arc::new(w),
             Err(err) => return self.stop(e, err.to_string()),
         };
-        match pollster::block_on(Gpu::new(w.clone(), e.owned_display_handle())) {
+        match pollster::block_on(Gpu::new(
+            w.clone(),
+            e.owned_display_handle(),
+            self.hardware_gl_smoke,
+        )) {
             Ok(g) => {
                 self.window = Some(w);
                 self.gpu = Some(g);
@@ -594,6 +604,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let launch = Launch::parse(std::env::args_os().skip(1)).map_err(io::Error::other)?;
     let (game, path) = launch.open_world()?;
     let mut app = new_app(game, path, launch.smoke);
+    app.hardware_gl_smoke = launch.hardware_gl_smoke;
     app.backup_preview = launch.backup.is_some();
     if app.backup_preview && app.smoke {
         println!("desktop smoke: loaded read-only backup");
@@ -644,6 +655,7 @@ fn new_app(game: Game, path: Option<PathBuf>, smoke: bool) -> App {
                 .ok()
         },
         smoke,
+        hardware_gl_smoke: false,
         resize_smoke: None,
         #[cfg(feature = "input-timing")]
         input_timing: None,
