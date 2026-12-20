@@ -36,6 +36,22 @@ exit. Invalid or missing backups stop before a window opens. The matching
 Linux headless check is `scripts/smoke-desktop-linux.sh --preview-backup
 FILE target/release/ochre-desktop`.
 
+### Restore a backup to the desktop save
+
+Quit the desktop game first. Import a validated browser or native backup
+into the normal desktop save slot, then launch the game normally:
+
+```sh
+cargo run --locked --release -p ochre-desktop -- --restore-backup "ochre-reach.ocr"
+```
+
+The command exits without opening a window. It prints the destination and
+leaves the original backup alone. If a save already exists, the command
+refuses to replace it and shows where to find it. Move that save somewhere
+safe before retrying, or use preview to visit the backup without changing
+your current world. Restore requires a filesystem that supports hard links
+so it can publish the complete file without overwriting a save.
+
 ### Optional desktop controller
 
 ```sh
