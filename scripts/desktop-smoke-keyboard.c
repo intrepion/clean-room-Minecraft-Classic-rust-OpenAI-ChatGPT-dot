@@ -1,4 +1,4 @@
-/* Test fixture: an evdev-mapped four-key seat for an isolated Wayland compositor.
+/* Test fixture: an evdev-mapped five-key seat for an isolated Wayland compositor.
  * Wire API: wlroots/protocol/virtual-keyboard-unstable-v1.xml. */
 #define _GNU_SOURCE
 #include <linux/input-event-codes.h>
@@ -83,6 +83,8 @@ int main(int argc, char **argv) {
     for (int command; (command = getchar()) != EOF;) {
         switch (command) {
         case 'w': key(keyboard, KEY_W, 1); break;
+        case 'b': key(keyboard, KEY_S, 1); break;
+        case 'B': key(keyboard, KEY_S, 0); break;
         case 'W': key(keyboard, KEY_W, 0); break;
         case 'd': key(keyboard, KEY_D, 1); break;
         case 'D': key(keyboard, KEY_D, 0); break;

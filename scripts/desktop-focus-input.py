@@ -1,6 +1,8 @@
-"""Drive two test-owned windows in smoke-desktop-linux.sh's private compositor."""
+"""Drive test-owned windows in smoke-desktop-linux.sh's private compositor."""
 import json
 import os
+import random
+import statistics
 from pathlib import Path
 import struct
 import subprocess
@@ -18,7 +20,54 @@ def wait_for(probe, label, timeout=5):
     raise RuntimeError(f"Did not observe {label}")
 
 
-def main(game, socket, work):
+def measure(send, log):
+    def readings():
+        return log.read_text().splitlines()
+
+    ready = wait_for(lambda: next((line for line in readings()
+                                   if line.startswith("desktop input timing: ready ")), None),
+                     "timing-mode first frame")
+    send("r")
+    time.sleep(0.35)
+    warmup, measured = 5, 24
+    samples = []
+    missed = 0
+    rng = random.Random(87)
+    for index in range(warmup + measured):
+        time.sleep(rng.uniform(0.045, 0.078))
+        press = "w" if index % 2 == 0 else "b"
+        send(press)
+        try:
+            def submitted():
+                lines = [int(line.split()[-1]) for line in readings()
+                         if line.startswith("desktop input timing: sample_ns ")]
+                if len(lines) > len(samples) + 1:
+                    raise RuntimeError("More than one redraw sample for a single press")
+                return lines[-1] if len(lines) == len(samples) + 1 else None
+            samples.append(wait_for(submitted, "movement-bearing redraw", timeout=1))
+        except RuntimeError:
+            missed += 1
+            break  # Never match a late redraw to the next physical press.
+        finally:
+            send(press.upper())
+    measured_ns = samples[warmup:]
+    report = {
+        "workload": "wayland-app-accept-to-moving-frame-submit-software-gl",
+        "surface": ready.split()[-1],
+        "warmup_completed": min(warmup, len(samples)),
+        "requested_samples": measured,
+        "samples_ns": measured_ns,
+        "missed": missed,
+    }
+    if len(measured_ns) == measured:
+        report["p50_ns"] = statistics.median(measured_ns)
+        report["p95_ns"] = sorted(measured_ns)[(95 * measured + 99) // 100 - 1]
+    print(json.dumps(report))
+    if len(measured_ns) != measured:
+        raise RuntimeError("Timing run incomplete; no percentile summary")
+
+
+def main(mode, game, socket, work):
     if Path(socket).parent != work / "run" or os.environ.get("XDG_DATA_HOME") != str(work / "data"):
         raise RuntimeError("Need the smoke harness's private compositor and data directory")
 
@@ -76,8 +125,9 @@ def main(game, socket, work):
         return proc
 
     try:
-        other = launch("foot", "--title=Ochre QA focus target", "sleep", "25")
-        other_id = wait_for(lambda: exact_window(other.pid, "Ochre QA focus target"), "helper window")
+        if mode == "focus":
+            other = launch("foot", "--title=Ochre QA focus target", "sleep", "25")
+            other_id = wait_for(lambda: exact_window(other.pid, "Ochre QA focus target"), "helper window")
         keyboard_socket = work / "run" / os.environ["WAYLAND_DISPLAY"]
         if keyboard_socket.parent != work / "run" or not keyboard_socket.is_socket():
             raise RuntimeError("Missing private Wayland socket")
@@ -86,7 +136,7 @@ def main(game, socket, work):
         # Wayland exposes the seat's keyboard capability before the game maps.
         wait_for(lambda: next((True for device in sway("-t", "get_inputs")
                                if device.get("type") == "keyboard"), None), "private keyboard")
-        app = launch(game)
+        app = launch(game, "--input-timing") if mode == "timing" else launch(game)
         app_id = wait_for(lambda: exact_window(app.pid, "Ochre Reach | "), "game window")
         focus(app_id)
 
@@ -94,6 +144,12 @@ def main(game, socket, work):
             keys.stdin.write(commands.encode("ascii"))
             keys.stdin.flush()
 
+        if mode == "timing":
+            measure(send, work / "game.log")
+            keys.stdin.close()
+            if keys.wait(timeout=3):
+                raise RuntimeError("Virtual keyboard exited unsuccessfully")
+            return
         send("s")
         initial = read_position("initial F5 save")
         send("rw")
@@ -146,4 +202,4 @@ def main(game, socket, work):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2], Path(sys.argv[3]))
+    main(sys.argv[1], sys.argv[2], sys.argv[3], Path(sys.argv[4]))

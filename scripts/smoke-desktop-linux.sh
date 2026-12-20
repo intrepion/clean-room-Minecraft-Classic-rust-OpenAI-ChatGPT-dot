@@ -4,6 +4,7 @@ set -euo pipefail
 report_count=
 resize=
 focus=
+input_timing=
 backup=
 if [[ ${1:-} == --preview-backup ]]; then
   [[ $# == 3 && -f $2 ]] || { echo "Use --preview-backup FILE before the executable." >&2; exit 2; }
@@ -13,11 +14,16 @@ elif [[ ${1:-} == --resize ]]; then
   resize=1
   shift
   command -v jq >/dev/null || { echo "Resize mode requires jq." >&2; exit 2; }
-elif [[ ${1:-} == --focus-input ]]; then
-  focus=1
+elif [[ ${1:-} == --focus-input || ${1:-} == --input-timing ]]; then
+  if [[ $1 == --focus-input ]]; then
+    focus=1
+    command -v foot >/dev/null || { echo "Focus input mode requires foot." >&2; exit 2; }
+  else
+    input_timing=1
+  fi
   shift
-  for tool in python3 foot cc pkg-config; do
-    command -v "$tool" >/dev/null || { echo "Focus input mode requires $tool." >&2; exit 2; }
+  for tool in python3 cc pkg-config; do
+    command -v "$tool" >/dev/null || { echo "Desktop input checks require $tool." >&2; exit 2; }
   done
 elif [[ ${1:-} == --report ]]; then
   report_count=${2:-}
@@ -29,7 +35,7 @@ elif [[ ${1:-} == --report ]]; then
   command -v python3 >/dev/null || { echo "Report mode requires Python 3" >&2; exit 2; }
 fi
 if [[ $# != 1 || ! -x $1 || -d $1 ]]; then
-  echo "Usage: $0 [--report launches | --resize | --focus-input | --preview-backup FILE] path/to/release/ochre-desktop" >&2
+  echo "Usage: $0 [--report launches | --resize | --focus-input | --input-timing | --preview-backup FILE] path/to/release/ochre-desktop" >&2
   exit 2
 fi
 game=$(realpath -- "$1")
@@ -93,11 +99,13 @@ for ((i=0; i<100; i++)); do
 done
 [[ -n ${WAYLAND_DISPLAY:-} ]] || { echo "Private Wayland compositor did not become ready" >&2; exit 1; }
 
-if [[ -n $focus ]]; then
+if [[ -n $focus || -n $input_timing ]]; then
   read -ra keyboard_flags <<<"$(pkg-config --cflags --libs wayland-client xkbcommon)"
   cc -std=c11 -Wall -Wextra -Werror "$(dirname -- "$0")/desktop-smoke-keyboard.c" -o "$work/keyboard" "${keyboard_flags[@]}"
+  input_mode=focus
+  [[ -z $input_timing ]] || input_mode=timing
   WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 \
-    python3 -I "$(dirname -- "$0")/desktop-focus-input.py" "$game" "${sockets[0]}" "$work"
+    python3 -I "$(dirname -- "$0")/desktop-focus-input.py" "$input_mode" "$game" "${sockets[0]}" "$work"
 elif [[ -n $resize ]]; then
   WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 "$game" --smoke-resize >"$work/game.log" 2>&1 &
   game_pid=$!
@@ -146,6 +154,6 @@ fi
 if [[ -n $report_count ]]; then
   WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 \
     python3 -I "$(dirname -- "$0")/desktop-launch-report.py" "$game" "$report_count"
-elif [[ -z $resize && -z $focus ]]; then
+elif [[ -z $resize && -z $focus && -z $input_timing ]]; then
   echo "desktop smoke: presented one frame"
 fi
