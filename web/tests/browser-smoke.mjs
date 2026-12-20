@@ -289,12 +289,19 @@ try {
       assert.equal(await focused(),id,`Tab did not reach ${id}`);
     }
 
+    // A headless DevTools target needs browser focus for keyboard pointer
+    // lock. Test entry before dispatching any mouse event that could focus it.
+    await send('Page.bringToFront');
+    await retry(()=>evaluate('document.hasFocus() && !document.hidden'),'Keyboard entry requires a focused game document');
     assert.equal(await evaluate("matchMedia('(pointer: coarse)').matches"),false);
     assert.equal(await evaluate("document.querySelector('#touch-pause')?.getBoundingClientRect().width"),0);
     const frameCounts=()=>evaluate('window.ochreTestFrames');
     await retry(async()=> (await frameCounts()).draws>0,'Opening panel did not render a terrain frame');
     const spawn=await position();
-    await enter();
+    await tabTo('enter');
+    await menuKey('Enter',13);
+    await retry(async()=>await locked() && await playing(),'Keyboard Enter did not start play');
+    console.log('Browser keyboard entry passed: Tab and Enter started play and captured the pointer without a click.');
     await key('keyDown','KeyW');
     await retry(async()=>moved(await position(),spawn),'W did not move the player under real pointer lock');
     await key('keyUp','KeyW');
@@ -303,6 +310,8 @@ try {
     await wait(150);
     assert.deepEqual(await position(),released,'Movement continued after W release');
 
+    // The first mouse move after keyboard entry establishes its origin.
+    await send('Input.dispatchMouseEvent',{type:'mouseMoved',...button});
     await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:button.x+35,y:button.y});
     await retry(async()=> (await position())[2]!==released[2],'Mouse move did not change the camera yaw');
     const beforeWalk=await frameCounts();
