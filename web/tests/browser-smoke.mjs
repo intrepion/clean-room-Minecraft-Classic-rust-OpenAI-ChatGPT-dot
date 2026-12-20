@@ -321,9 +321,15 @@ try {
     const aimed=await aim();
     await wait(150);
     assert.deepEqual(await aim(),aimed,'Camera continued turning after arrow release');
+    const breakTarget=()=>evaluate("getComputedStyle(document.querySelector('.crosshair'),'::after').content!=='none'");
+    await arrow('keyDown','ArrowUp');
+    await retry(async()=> (await aim())[1]>=450,'Up arrow did not tilt toward clear sky');
+    await arrow('keyUp','ArrowUp');
+    assert.equal(await breakTarget(),false,'The sky showed a break target');
     await arrow('keyDown','ArrowDown');
     await retry(async()=> (await aim())[1]<=-850,'Down arrow did not tilt toward the ground');
     await arrow('keyUp','ArrowDown');
+    await retry(breakTarget,'Crosshair did not mark the breakable block');
     const voxels=async()=>{
       await aim();
       return evaluate("atob(localStorage.getItem('ochre-reach:world:v1')).slice(28)");
@@ -359,6 +365,7 @@ try {
     await arrow('keyDown','ArrowUp');
     await retry(async()=> (await aim())[1]>=-300,'Up arrow did not lift the camera');
     await arrow('keyUp','ArrowUp');
+    console.log('Browser break target passed: clear sky stayed unmarked and the indicated terrain accepted the tested break.');
     console.log('Browser keyboard building passed: arrows aimed and stopped on release; F and G edited the same voxel without mouse input.');
     const beforeMouseYaw=(await aim())[0];
     // The first mouse move after keyboard entry establishes its origin.
