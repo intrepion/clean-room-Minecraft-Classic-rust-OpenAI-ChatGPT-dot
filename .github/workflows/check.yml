@@ -89,12 +89,20 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         run: |
-          (cd web; exec node node_modules/astro/bin/astro.mjs preview --host 127.0.0.1 --port 4322) &
+          work=$(mktemp -d)
+          site="${PAGES_BASE#/}"
+          ln -s "$PWD/web/dist" "$work/${site%/}"
+          python3 -u -m http.server 0 --bind 127.0.0.1 --directory "$work" >"$work/preview.log" 2>&1 &
           server=$!
-          trap 'kill "$server" || true' EXIT
-          export TEST_URL="http://127.0.0.1:4322${PAGES_BASE}"
+          trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; rm -rf -- "$work"' EXIT
+          for attempt in {1..40}; do
+            port=$(sed -nE 's/^Serving HTTP on .* port ([0-9]+).*/\1/p' "$work/preview.log")
+            [[ -z "$port" ]] || break
+            sleep 0.25
+          done
+          if [[ -z "$port" ]]; then cat "$work/preview.log"; exit 1; fi
+          export TEST_URL="http://127.0.0.1:$port${PAGES_BASE}"
           export CHROMIUM="$(command -v google-chrome || command -v chromium)"
-          for attempt in {1..40}; do curl -fsS "$TEST_URL" >/dev/null && break; sleep 0.25; done
           npm --prefix web run test:smoke -- --desktop-controls
       - run: npm --prefix web audit --audit-level=high
   coverage-and-audit:
