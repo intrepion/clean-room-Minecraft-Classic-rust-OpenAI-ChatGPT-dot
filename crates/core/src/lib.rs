@@ -436,6 +436,69 @@ mod tests {
     }
 
     #[test]
+    fn replay_is_unchanged_by_midgame_save_and_resume() {
+        for seed in [0, 1, 17, 87, 88, 101, 1717, u32::MAX] {
+            let mut uninterrupted = Game::new(seed);
+            let initial = uninterrupted.save();
+            let mut resumed = uninterrupted.clone();
+
+            for tick in 0..240 {
+                let bits = hash(tick, seed as i32, 0xe63a_12c9);
+                let advance = |g: &mut Game| match tick {
+                    0 => {
+                        g.tick(0, 0, true);
+                        assert!(g.vy > 0, "seed {seed}: airborne checkpoint");
+                    }
+                    1..=44 => g.tick(0, 0, false),
+                    45 => {
+                        g.look(0, 500);
+                        assert!(g.edit(Edit::Break), "seed {seed}: spawn edit");
+                    }
+                    _ => {
+                        g.look((bits % 41) as i32 - 20, ((bits >> 8) % 23) as i32 - 11);
+                        g.tick(
+                            ((bits >> 4) % 3) as i32 - 1,
+                            ((bits >> 12) % 3) as i32 - 1,
+                            bits.is_multiple_of(19),
+                        );
+                        if tick % 13 == 0 {
+                            g.edit(if bits & 1 == 0 {
+                                Edit::Break
+                            } else {
+                                Edit::Place(Block::Chalk)
+                            });
+                        }
+                    }
+                };
+                advance(&mut uninterrupted);
+                advance(&mut resumed);
+
+                if matches!(tick, 0 | 17 | 45 | 83 | 147 | 239) {
+                    let checkpoint = resumed.save();
+                    if tick == 45 {
+                        assert!(
+                            checkpoint[28..] != initial[28..],
+                            "seed {seed}: edited terrain"
+                        );
+                    }
+                    assert!(
+                        checkpoint == uninterrupted.save(),
+                        "seed {seed}: replay diverged at tick {tick}"
+                    );
+                    if tick != 239 {
+                        resumed = Game::load(&checkpoint)
+                            .unwrap_or_else(|| panic!("seed {seed}: rejected save at tick {tick}"));
+                        assert!(
+                            resumed.save() == checkpoint,
+                            "seed {seed}: save changed on reload at tick {tick}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn protected_floor_and_blocked_placement_are_no_ops() {
         let mut g = Game::new(0);
         g.voxels.fill(0);
