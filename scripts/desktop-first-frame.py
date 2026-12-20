@@ -35,11 +35,13 @@ def first_frame(command, backend, *, timeout=25):
             return False, "Timed out waiting for the desktop process to exit."
         if run.returncode:
             return False, f"Desktop exited with status {run.returncode}.\n{run.stdout}"
-        if run.stdout.splitlines().count(MARKER) != 1:
-            return False, f"Missing or ambiguous first-frame marker.\n{run.stdout}"
+        # A compositor can queue another redraw before the event loop exits.
+        # Require a complete marker line, but do not treat two frames as zero.
+        if MARKER not in run.stdout.splitlines():
+            return False, f"Missing first-frame marker.\n{run.stdout}"
         if list(Path(work).rglob("island.save")):
             return False, "The read-only smoke unexpectedly wrote a world save."
-        return True, "The game presented one frame and exited without saving."
+        return True, "The game presented a frame and exited without saving."
 
 
 def main():
