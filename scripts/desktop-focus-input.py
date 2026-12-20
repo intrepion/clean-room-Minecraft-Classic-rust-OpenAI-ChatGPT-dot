@@ -143,10 +143,22 @@ def read_game_drm(pid, node):
     return drm_engine_counters(snapshots)
 
 
-def pause_probe(app, send, log, read_position, *, trace, gpu_node=None):
+def alternating_walk(send, sleep=time.sleep):
+    # Reverse in place instead of running into a world boundary.
+    send("w")
+    for _ in range(10):
+        sleep(0.5)
+        send("Wb")
+        sleep(0.5)
+        send("Bw")
+    sleep(0.5)
+    send("W")
+
+
+def pause_probe(app, send, log, read_position, *, trace, gpu_node=None, sustained=False):
     proc = Path(f"/proc/{app.pid}")
 
-    def sample(seconds):
+    def sample(work):
         def counter():
             if app.poll() is not None:
                 raise RuntimeError("Desktop exited during the pause probe")
@@ -157,7 +169,7 @@ def pause_probe(app, send, log, read_position, *, trace, gpu_node=None):
 
         before, drm_before = counter()
         started = time.monotonic_ns()
-        time.sleep(seconds)
+        work()
         elapsed = time.monotonic_ns() - started
         after, drm_after = counter()
         delta = after - before
@@ -178,8 +190,13 @@ def pause_probe(app, send, log, read_position, *, trace, gpu_node=None):
     initial = read_position("save before resuming")
     if trace:
         wait_for(lambda: attached_buffers(log.read_bytes()) or None, "initial game buffer")
-    send("rw")
-    moving = sample(1.0)
+    if sustained:
+        send("r")
+        time.sleep(0.35)
+        moving = sample(lambda: alternating_walk(send))
+    else:
+        send("rw")
+        moving = sample(lambda: time.sleep(1.0))
     send("s")
     before_pause = read_position("save while moving")
     if before_pause == initial:
@@ -191,7 +208,7 @@ def pause_probe(app, send, log, read_position, *, trace, gpu_node=None):
     if trace:
         wait_for(lambda: attached_buffers(log.read_bytes()) > before_panel or None, "pause panel buffer")
     time.sleep(0.35)
-    paused = sample(5.0)
+    paused = sample(lambda: time.sleep(5.0))
     send("s")
     if read_position("save after steady pause") != paused_at:
         raise RuntimeError("Player moved while the app was paused")
@@ -203,8 +220,10 @@ def pause_probe(app, send, log, read_position, *, trace, gpu_node=None):
     if gpu_node and not any(moving["game_drm_engine_ns"].values()):
         raise RuntimeError("Moving workload did not increment GPU engine counters")
     renderer = "hardware GL" if gpu_node else "software GL"
+    motion = "21 alternating half-second W/S legs" if sustained else "one second of W movement"
     print(json.dumps({
         "workload": f"moving versus focused escape pause on isolated {renderer} Wayland",
+        "movement_sequence": motion,
         "wayland_client_debug": trace,
         "moving": moving,
         "paused": paused,
@@ -479,10 +498,11 @@ def main(mode, game, socket, work):
             finish_keyboard()
             return
 
-        if mode in ("pause-report", "pause-buffers", "pause-gpu"):
-            gpu_node = os.environ["OCHRE_DRM_RENDER_NODE"] if mode == "pause-gpu" else None
+        if mode in ("pause-report", "pause-buffers", "pause-gpu", "hardware-gl-walk-report"):
+            gpu_node = os.environ["OCHRE_DRM_RENDER_NODE"] if mode in ("pause-gpu", "hardware-gl-walk-report") else None
             pause_probe(app, send, work / "game.log", read_position,
-                        trace=mode == "pause-buffers", gpu_node=gpu_node)
+                        trace=mode == "pause-buffers", gpu_node=gpu_node,
+                        sustained=mode == "hardware-gl-walk-report")
             finish_keyboard()
             return
         if mode in timing_flags:
