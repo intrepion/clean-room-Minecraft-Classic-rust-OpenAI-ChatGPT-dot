@@ -6,6 +6,7 @@ render_node=
 resize=
 focus=
 input_timing=
+pause_mode=
 backup=
 require_render_node() {
   render_node=${1:-}
@@ -22,6 +23,12 @@ elif [[ ${1:-} == --resize ]]; then
   resize=1
   shift
   command -v jq >/dev/null || { echo "Resize mode requires jq." >&2; exit 2; }
+elif [[ ${1:-} == --pause-report || ${1:-} == --pause-buffers ]]; then
+  pause_mode=${1#--}
+  shift
+  for tool in python3 cc pkg-config; do
+    command -v "$tool" >/dev/null || { echo "Desktop pause checks require $tool." >&2; exit 2; }
+  done
 elif [[ ${1:-} == --focus-input || ${1:-} == --input-timing || ${1:-} == --hardware-gl-input-timing ]]; then
   if [[ $1 == --focus-input ]]; then
     focus=1
@@ -51,7 +58,7 @@ elif [[ ${1:-} == --report || ${1:-} == --hardware-gl-report ]]; then
   command -v python3 >/dev/null || { echo "Report mode requires Python 3" >&2; exit 2; }
 fi
 if [[ $# != 1 || ! -x $1 || -d $1 ]]; then
-  echo "Usage: $0 [--report launches | --hardware-gl-report NODE launches | --resize | --focus-input | --input-timing | --hardware-gl-input-timing NODE | --preview-backup FILE] path/to/release/ochre-desktop" >&2
+  echo "Usage: $0 [--report launches | --hardware-gl-report NODE launches | --resize | --focus-input | --pause-report | --pause-buffers | --input-timing | --hardware-gl-input-timing NODE | --preview-backup FILE] path/to/release/ochre-desktop" >&2
   exit 2
 fi
 game=$(realpath -- "$1")
@@ -123,12 +130,13 @@ for ((i=0; i<100; i++)); do
 done
 [[ -n ${WAYLAND_DISPLAY:-} ]] || { echo "Private Wayland compositor did not become ready" >&2; exit 1; }
 
-if [[ -n $focus || -n $input_timing ]]; then
+if [[ -n $focus || -n $input_timing || -n $pause_mode ]]; then
   read -ra keyboard_flags <<<"$(pkg-config --cflags --libs wayland-client xkbcommon)"
   cc -std=c11 -Wall -Wextra -Werror "$(dirname -- "$0")/desktop-smoke-keyboard.c" -o "$work/keyboard" "${keyboard_flags[@]}"
   input_mode=focus
   [[ -z $input_timing ]] || input_mode=timing
   [[ -z $render_node ]] || input_mode=hardware-timing
+  [[ -z $pause_mode ]] || input_mode=$pause_mode
   env "${game_env[@]}" \
     python3 -I "$(dirname -- "$0")/desktop-focus-input.py" "$input_mode" "$game" "${sockets[0]}" "$work"
 elif [[ -n $resize ]]; then
@@ -172,7 +180,7 @@ else
     exit 1
   fi
 fi
-if [[ -z $focus && -n $(find "$XDG_DATA_HOME" -mindepth 1 -print -quit) ]]; then
+if [[ -z $focus && -z $pause_mode && -n $(find "$XDG_DATA_HOME" -mindepth 1 -print -quit) ]]; then
   echo "Smoke unexpectedly wrote to the game data directory" >&2
   exit 1
 fi
@@ -181,6 +189,6 @@ if [[ -n $report_count ]]; then
   report_args=()
   [[ -z $render_node ]] || report_args=(--hardware-gl)
   env "${game_env[@]}" python3 -I "$(dirname -- "$0")/desktop-launch-report.py" "$game" "$report_count" "${report_args[@]}"
-elif [[ -z $resize && -z $focus && -z $input_timing ]]; then
+elif [[ -z $resize && -z $focus && -z $input_timing && -z $pause_mode ]]; then
   echo "desktop smoke: presented one frame"
 fi
