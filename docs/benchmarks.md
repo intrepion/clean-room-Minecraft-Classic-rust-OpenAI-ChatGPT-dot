@@ -53,6 +53,34 @@ The shared Rust simulation also has zero external normal dependencies. The
 web build lockfile has 283 package entries excluding its root. The table
 does not infer sizes or dependency counts for Windows, macOS, iOS or Android.
 
+## Cold browser startup transfer
+
+Build the static release with its Pages base, then run the report in both
+transport modes (the build command installs only the project's npm dependencies):
+
+```sh
+export PAGES_BASE=/clean-room-Minecraft-Classic-rust-OpenAI-ChatGPT-dot/
+./scripts/build-web.sh
+node web/tests/report-startup-transfer.mjs gzip
+node web/tests/report-startup-transfer.mjs identity
+```
+
+Each invocation launches a fresh, disposable Chromium profile and serves the
+built files over loopback with a one-hour HTTP-cache lifetime. The server
+counts successful response-body bytes, including service-worker requests,
+at the first observation of the enabled Play button and again when the
+offline cache reports ready. The Play snapshot can include concurrent
+offline setup (the script records completed transfers at observation time,
+not a critical path or latency). Gzip uses level 6; identity is uncompressed.
+The count excludes headers, protocol overhead, and browser background traffic.
+This is a reproducible local baseline, not the GitHub Pages CDN response.
+
+On Dec 20, two fresh runs per encoding on Omarchy ARM64 (source `d7e344d`,
+Chromium 159.0.8154.112, Node 26.15.1) agreed: **19,629 gzip bytes** or
+**47,833 identity bytes**, in four successful responses at both checkpoints.
+The WASM accounted for 11,438 gzip bytes. Offline setup completed without
+additional response bodies under this fixture's cache policy.
+
 ## Repeatable CPU replay report
 
 From a clean checkout on a quiet machine, build without coverage or profiling
