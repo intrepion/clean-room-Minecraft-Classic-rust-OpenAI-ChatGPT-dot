@@ -91,7 +91,7 @@ jobs:
         run: |
           export CHROMIUM="$(command -v google-chrome || command -v chromium)"
           npm --prefix web run test:smoke -- --offline-update
-      - name: Report browser desktop controls
+      - name: Report browser desktop and touch controls
         continue-on-error: true
         timeout-minutes: 2
         run: |
@@ -110,6 +110,7 @@ jobs:
           export TEST_URL="http://127.0.0.1:$port${PAGES_BASE}"
           export CHROMIUM="$(command -v google-chrome || command -v chromium)"
           npm --prefix web run test:smoke -- --desktop-controls
+          npm --prefix web run test:smoke -- --touch-background
       - run: npm --prefix web audit --audit-level=high
   coverage-and-audit:
     runs-on: ubuntu-latest
