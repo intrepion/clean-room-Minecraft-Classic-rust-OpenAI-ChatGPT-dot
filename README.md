@@ -29,7 +29,9 @@ unreadable local value, the game keeps an exact copy in this browser's site
 storage under `ochre-reach:world:v1:unreadable`. This does not repair the old
 save. If storage is full or the recovery slot already holds different data,
 the old save stays untouched. Use **Backup** to download the island currently
-on screen before reloading. Clearing site data removes the recovery copy too.
+on screen before reloading. Clearing site data removes both the browser save
+and the recovery copy. Keep a downloaded `.ocr` file outside the browser’s
+site storage if you want to restore that island after clearing site data.
 
 ### Preview a backup on desktop
 
