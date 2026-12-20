@@ -35,12 +35,12 @@ try {
     const p=requests.get(m.id);
     if(p){requests.delete(m.id);m.error?p.reject(new Error(m.error.message)):p.resolve(m.result);}
   });
-  function send(method,params={}){
+  function send(method,params={},sessionId){
     const id=++next;
-    return new Promise((resolve,reject)=>{requests.set(id,{resolve,reject});socket.send(JSON.stringify({id,method,params}));});
+    return new Promise((resolve,reject)=>{requests.set(id,{resolve,reject});socket.send(JSON.stringify({id,method,params,sessionId}));});
   }
-  async function evaluate(expression){
-    const result=await send('Runtime.evaluate',{expression,returnByValue:true});
+  async function evaluate(expression,sessionId){
+    const result=await send('Runtime.evaluate',{expression,returnByValue:true},sessionId);
     if(result.exceptionDetails)throw new Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);
     return result.result.value;
   }
@@ -269,8 +269,33 @@ try {
 
     await chooseBackup('ochre-reach.ocr');
     await retry(confirmOpen,'Restore confirmation did not reopen');
+    // A separate top-level page opens the old save in the same browser profile.
+    const {targetId}=await send('Target.createTarget',{url:'about:blank',background:true});
+    const {sessionId}=await send('Target.attachToTarget',{targetId,flatten:true});
+    const stale=expression=>evaluate(expression,sessionId);
+    await send('Page.navigate',{url:base},sessionId);
+    await retry(()=>stale("document.querySelector('#save')?.disabled===false"),'Second tab did not load the old save');
+    assert.equal(await stale("localStorage.getItem('ochre-reach:world:v1')"),startingSave);
     await tap('#restore-confirm');
     assert.equal(await saved(),liveSave);
+    await stale("document.querySelector('#save').click()");
+    assert.ok((await saved())===liveSave,'An older tab overwrote the restored world');
+    assert.match(await stale("document.querySelector('#status').textContent"),/another tab/);
+    const {root:{nodeId}}=await send('DOM.getDocument',{},sessionId);
+    const input=await send('DOM.querySelector',{nodeId,selector:'#restore-file'},sessionId);
+    // A stale restore must also leave both worlds untouched.
+    const oldBackup=join(downloads,'earlier.ocr');
+    await writeFile(oldBackup,Buffer.from(startingSave,'base64'));
+    await send('DOM.setFileInputFiles',{nodeId:input.nodeId,files:[oldBackup]},sessionId);
+    await retry(()=>stale("document.querySelector('#restore-dialog').open"),'Second tab did not offer to restore');
+    await stale("document.querySelector('#restore-confirm').click()");
+    assert.ok((await saved())===liveSave,'A stale restore overwrote the newer save');
+    assert.match(await stale("document.querySelector('#status').textContent"),/another tab/);
+    // The old tab can still export its untouched live world.
+    await rm(join(downloads,'ochre-reach.ocr'));
+    await stale("document.querySelector('#backup').click()");
+    assert.deepEqual(await retry(()=>readFile(join(downloads,'ochre-reach.ocr')),'Older tab could not back up'),Buffer.from(startingSave,'base64'));
+    await send('Target.closeTarget',{targetId});
     assert.equal(await confirmOpen(),false);
     await evaluate('window.__ochreBeforeReload = true');
     await send('Page.reload');
@@ -281,7 +306,7 @@ try {
     await retry(()=>evaluate("innerWidth===320"),'Narrow view did not resize');
     assert.ok(await evaluate("document.querySelector('#backup').getBoundingClientRect().right <= innerWidth"));
     assert.deepEqual(failures,[]);
-    console.log('Browser smoke passed: WASM boot, WebGL 2, touch entry, visible terrain, block edit, saves, online/offline reload, edit audio scheduling, and exact offline backup and guarded restore.');
+    console.log('Browser smoke passed: WASM boot, WebGL 2, touch entry, visible terrain, block edit, saves, online/offline reload, edit audio scheduling, and exact offline backup, guarded restore, and stale-tab save protection.');
   }
   }
 } finally {
