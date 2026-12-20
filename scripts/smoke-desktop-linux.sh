@@ -30,9 +30,13 @@ elif [[ ${1:-} == --save-lifecycle ]]; then
   for tool in cc pkg-config python3; do
     command -v "$tool" >/dev/null || { echo "Desktop save checks require $tool." >&2; exit 2; }
   done
-elif [[ ${1:-} == --pause-report || ${1:-} == --pause-buffers ]]; then
+elif [[ ${1:-} == --pause-report || ${1:-} == --pause-buffers || ${1:-} == --pause-gpu ]]; then
   pause_mode=${1#--}
   shift
+  if [[ $pause_mode == pause-gpu ]]; then
+    require_render_node "${1:-}"
+    shift
+  fi
   for tool in python3 cc pkg-config; do
     command -v "$tool" >/dev/null || { echo "Desktop pause checks require $tool." >&2; exit 2; }
   done
@@ -65,7 +69,7 @@ elif [[ ${1:-} == --report || ${1:-} == --hardware-gl-report ]]; then
   command -v python3 >/dev/null || { echo "Report mode requires Python 3" >&2; exit 2; }
 fi
 if [[ $# != 1 || ! -x $1 || -d $1 ]]; then
-  echo "Usage: $0 [--report launches | --hardware-gl-report NODE launches | --resize | --focus-input | --save-lifecycle | --pause-report | --pause-buffers | --input-timing | --hardware-gl-input-timing NODE | --preview-backup FILE] path/to/release/ochre-desktop" >&2
+  echo "Usage: $0 [--report launches | --hardware-gl-report NODE launches | --resize | --focus-input | --save-lifecycle | --pause-report | --pause-buffers | --pause-gpu NODE | --input-timing | --hardware-gl-input-timing NODE | --preview-backup FILE] path/to/release/ochre-desktop" >&2
   exit 2
 fi
 game=$(realpath -- "$1")
@@ -145,7 +149,7 @@ if [[ -n $focus || -n $input_timing || -n $pause_mode || -n $save_lifecycle ]]; 
   [[ -z $render_node ]] || input_mode=hardware-timing
   [[ -z $pause_mode ]] || input_mode=$pause_mode
   [[ -z $save_lifecycle ]] || input_mode=save-lifecycle
-  env "${game_env[@]}" \
+  env "${game_env[@]}" OCHRE_DRM_RENDER_NODE="$render_node" \
     python3 -I "$(dirname -- "$0")/desktop-focus-input.py" "$input_mode" "$game" "${sockets[0]}" "$work"
 elif [[ -n $resize ]]; then
   WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 "$game" --smoke-resize >"$work/game.log" 2>&1 &
