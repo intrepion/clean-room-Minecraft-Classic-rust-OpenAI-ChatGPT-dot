@@ -27,6 +27,7 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
     private var displayLink: CADisplayLink?
     private weak var aimRing: UIView?
     private weak var breakButton: UIButton?
+    private var material: IslandSession.Material = .ochre
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -131,7 +132,17 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
     }
 
     @objc private func breakBlock() { edit(.breakBlock) }
-    @objc private func placeBlock() { edit(.ochre) }
+    @objc private func placeBlock() { edit(material.edit) }
+
+    @objc private func cycleMaterial(_ button: UIButton) {
+        material = material.next
+        showMaterial(on: button)
+    }
+
+    private func showMaterial(on button: UIButton) {
+        button.configuration?.title = material.title
+        button.accessibilityValue = material.title
+    }
 
     private func edit(_ action: IslandSession.Edit) {
         guard let world = storage?.session, let renderer, world.edit(action) else { return }
@@ -212,16 +223,22 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
             let button = UIButton(configuration: configuration)
             button.accessibilityIdentifier = id
             button.addTarget(self, action: action, for: .touchUpInside)
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 88).isActive = true
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             return button
         }
 
         let breakButton = actionButton("Break", "break-block", #selector(breakBlock))
         self.breakButton = breakButton
+        let materialButton = actionButton(material.title, "select-material", #selector(cycleMaterial(_:)))
+        materialButton.accessibilityLabel = "Building material"
+        materialButton.accessibilityHint = "Cycles to the next block material"
+        showMaterial(on: materialButton)
         let actions = UIStackView(arrangedSubviews: [
             actionButton("Jump", "jump", #selector(jump)),
             breakButton,
             actionButton("Place", "place-block", #selector(placeBlock)),
+            materialButton,
             actionButton("Backup", "export-backup", #selector(exportBackup)),
         ])
         actions.axis = .vertical
