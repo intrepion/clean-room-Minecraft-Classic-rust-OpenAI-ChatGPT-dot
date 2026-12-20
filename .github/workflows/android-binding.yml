@@ -8,6 +8,8 @@ on:
       - 'Cargo.*'
       - 'scripts/verify-kotlin-binding.sh'
       - 'scripts/*android-apk.*'
+      - 'scripts/verify-android-emulator.sh'
+      - 'scripts/verify-android-launch.py'
       - '.github/workflows/android-binding.yml'
   workflow_dispatch:
 permissions:
@@ -29,7 +31,7 @@ jobs:
           ./scripts/verify-kotlin-binding.sh
   android-apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       RUSTUP_TOOLCHAIN: 1.100.1
     steps:
@@ -42,3 +44,5 @@ jobs:
           rustup target add aarch64-linux-android x86_64-linux-android
           python3 scripts/test-android-apk.py
           ./scripts/build-android-apk.sh "$RUNNER_TEMP/OchreReach-test.apk"
+      - name: Launch the same APK in a disposable 16 KiB emulator
+        run: ./scripts/verify-android-emulator.sh "$RUNNER_TEMP/OchreReach-test.apk"
