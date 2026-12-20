@@ -191,13 +191,34 @@ try {
     await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:60,y:350}]});
     await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
     await wait(100);
-    await evaluate("document.querySelector('[data-edit=\"0\"]').click()");
-    const afterEdit=await retry(async()=>{
-      const edited=await voxels();
-      return edited!==beforeEdit&&edited;
-    },'Breaking a block did not change the saved voxels');
+    const beforeUnsaved=await evaluate("localStorage.getItem('ochre-reach:world:v1')");
+    // Delay the edit's debounce so success cannot come from reloading a save.
+    await evaluate(`(() => {
+      const timeout=window.setTimeout;
+      try {
+        window.setTimeout=(callback,delay,...args)=>timeout(callback,delay===450?60_000:delay,...args);
+        document.querySelector('[data-edit="0"]').click();
+      } finally { window.setTimeout=timeout; }
+      const canvas=document.querySelector('canvas');
+      const gl=canvas.getContext('webgl2');
+      window.ochreLoss=gl.getExtension('WEBGL_lose_context');
+      if(!window.ochreLoss)throw new Error('Context-loss extension unavailable');
+      window.ochreLoss.loseContext();
+    })()`);
+    await retry(()=>evaluate("document.querySelector('#enter').disabled && !document.querySelector('#game').hasAttribute('data-playing')"),'Graphics loss did not pause and disable entry');
+    assert.equal(await evaluate("localStorage.getItem('ochre-reach:world:v1')"),beforeUnsaved);
+    assert.ok(await evaluate("!document.querySelector('#save').disabled && !document.querySelector('#backup').disabled"));
+    await evaluate("window.ochreLoss.restoreContext()");
+    await retry(ready,'Graphics did not recover');
+    await retry(()=>evaluate(`(${captureScene.toString()})()`),'Terrain did not redraw after graphics recovery');
+    assert.equal(await evaluate("localStorage.getItem('ochre-reach:world:v1')"),beforeUnsaved);
+    await evaluate("document.querySelector('#save').click()");
+    const afterEdit=await voxels();
+    assert.notEqual(afterEdit,beforeEdit,'Unsaved edit was lost during graphics recovery');
     assert.equal([...afterEdit].filter((v,i)=>v!==beforeEdit[i]).length,1);
     assert.equal(await sounds(),1);
+    await evaluate("document.querySelector('#enter').click()");
+    await retry(()=>evaluate("document.querySelector('#game').hasAttribute('data-playing')"),'Game did not resume after graphics recovery');
     await evaluate('window.__ochreBeforeReload = true');
     await send('Page.reload');
     await retry(()=>evaluate("!window.__ochreBeforeReload && document.querySelector('#enter')?.disabled === false"),'Game did not reload');
@@ -335,7 +356,7 @@ try {
     await retry(()=>evaluate("innerWidth===320"),'Narrow view did not resize');
     assert.ok(await evaluate("document.querySelector('#backup').getBoundingClientRect().right <= innerWidth"));
     assert.deepEqual(failures,[]);
-    console.log('Browser smoke passed: WASM boot, WebGL 2, touch entry, visible terrain, block edit, saves, online/offline reload, edit audio scheduling, and exact offline backup, guarded restore, and stale-tab save protection.');
+    console.log('Browser smoke passed: WASM boot, WebGL 2, touch entry, visible terrain, block edit, graphics reset with unsaved edit, saves, online/offline reload, edit audio scheduling, and exact offline backup, guarded restore, and stale-tab save protection.');
   }
   }
 } finally {
