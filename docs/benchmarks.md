@@ -132,3 +132,11 @@ timing threshold is enforced.
 Three Omarchy ARM64 launches with Chromium 159.0.8154.112 (Dec 19, 2026)
 reported p50 16.7 ms, p95 16.9–33.4 ms, and p99 16.9–33.5 ms across
 launches. The tail varied even at the same settings.
+
+### Offline world backup download
+
+The production entry script increased from 7,916 to 8,350 bytes (+434),
+or from 3,719 to 3,893 with gzip `-n -9` (+174), on Omarchy using the
+same pinned Node/Astro toolchain. The Rust/WASM bundle and save format did
+not change. Backups are copied into a browser Blob only when requested;
+no file upload or persistent background work is used.

@@ -54,16 +54,36 @@ export async function boot(root) {
     } else msg('Ready · worlds save on this device.');
   } catch { msg('Could not restore the local save. Starting a fresh island.'); }
   let saveTimer=0;
+  function worldBytes(){
+    const ptr=api.save_ptr(), size=api.save_len();
+    return new Uint8Array(memory(),ptr,size);
+  }
   function save() {
     clearTimeout(saveTimer);
     saveTimer=0;
     try {
-      const ptr=api.save_ptr(), size=api.save_len(), view=new Uint8Array(memory(),ptr,size);
+      const view=worldBytes();
       let encoded='';
-      for(let i=0;i<size;i+=8192) encoded+=String.fromCharCode(...view.subarray(i,i+8192));
+      for(let i=0;i<view.length;i+=8192) encoded+=String.fromCharCode(...view.subarray(i,i+8192));
       localStorage.setItem(saveKey,btoa(encoded));
       msg('World saved on this device.');
     } catch { msg('Save unavailable. Your browser may have blocked local storage.'); }
+  }
+  function backup(){
+    let url;
+    const link=document.createElement('a');
+    try {
+      url=URL.createObjectURL(new Blob([worldBytes()],{type:'application/octet-stream'}));
+      link.href=url;
+      link.download='ochre-reach.ocr';
+      root.append(link);
+      link.click();
+      msg('World backup download requested.');
+    } catch { msg('Could not download a world backup.'); }
+    finally {
+      link.remove();
+      if(url) setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }
   }
   const program=gl.createProgram();
   for(const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
@@ -139,6 +159,7 @@ export async function boot(root) {
   document.addEventListener('pointerlockerror',()=>msg('Mouse lock unavailable. Check your browser permissions.'));
   q('#enter').addEventListener('click',()=>{ audio.unlock(); if(coarse)setPlaying(true);else { try {canvas.requestPointerLock()?.catch(()=>msg('Mouse lock unavailable.'));} catch {msg('Mouse lock unavailable.');} } });
   q('#save').addEventListener('click',save);
+  q('#backup').addEventListener('click',backup);
   for(const b of root.querySelectorAll('[data-block]'))b.addEventListener('click',()=>select(+b.dataset.block));
   window.addEventListener('keydown',e=>{
     if(!active)return;
@@ -174,6 +195,6 @@ export async function boot(root) {
   }
   for(const b of root.querySelectorAll('[data-edit]'))b.addEventListener('click',()=>edit(+b.dataset.edit));
   window.addEventListener('resize',()=>{dirty=true;queue();});
-  q('#enter').disabled=false;q('#save').disabled=false;
+  q('#enter').disabled=false;q('#save').disabled=false;q('#backup').disabled=false;
   queue();
 }
