@@ -402,11 +402,9 @@ private final class TerrainRenderer: NSObject, MTKViewDelegate {
         self.world = world
         guard let queue = device.makeCommandQueue() else { throw SetupError.commandQueue }
         self.queue = queue
-        let shaderURL = Bundle.main.url(forResource: "Island", withExtension: "metal")
+        let shaderURL = Bundle.main.url(forResource: "Island", withExtension: "metallib")
         guard let shaderURL else { throw SetupError.shader }
-        let library = try device.makeLibrary(
-            source: String(contentsOf: shaderURL, encoding: .utf8), options: nil
-        )
+        let library = try device.makeLibrary(URL: shaderURL)
         let config = MTLRenderPipelineDescriptor()
         guard let vertex = library.makeFunction(name: "island_vertex"),
               let fragment = library.makeFunction(name: "island_fragment") else {

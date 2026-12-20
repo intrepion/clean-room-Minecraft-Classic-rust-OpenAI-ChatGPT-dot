@@ -21,7 +21,7 @@ simulator run, or device test.
 
 ## iOS Metal client
 
-On macOS with Xcode selected, add the simulator target matching the host
+On macOS with Xcode and its [Metal Toolchain](https://developer.apple.com/documentation/Xcode/downloading-and-installing-additional-xcode-components) available, add the simulator target matching the host
 (`rustup target add aarch64-apple-ios-sim` for Apple silicon, or
 `rustup target add x86_64-apple-ios` for Intel), then build locally:
 
@@ -39,9 +39,10 @@ Teal. Each launch starts with Ochre selected; placed blocks are saved in the
 world regardless of the selection. A gold ring marks
 a breakable block in reach. The Break button exposes the same status to VoiceOver. A successful edit
 uploads the updated Rust mesh directly, without making a second Swift vertex
-array. It compiles the
-small shader at launch for bring-up; move to a bundled Metal library before
-measuring production startup. The app restores a local world on launch and saves atomically when entering
+array. The build compiles the shader source into the bundled simulator
+`Island.metallib`; launch loads that library rather than compiling Metal
+source. GPU-specific pipeline creation still happens on launch. The app
+restores a local world on launch and saves atomically when entering
 the background. An unreadable or invalid existing world is never overwritten.
 
 Tap **Backup** and choose a destination in Files to copy the current world
