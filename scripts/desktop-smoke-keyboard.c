@@ -115,6 +115,13 @@ int main(int argc, char **argv) {
     for (int command; (command = getchar()) != EOF;) {
         switch (command) {
         case 'w': key(keyboard, KEY_W, 1); break;
+        case 'j': key(keyboard, KEY_J, 1); break;
+        case 'J': key(keyboard, KEY_J, 0); break;
+        case 'k': key(keyboard, KEY_K, 1); break;
+        case 'K': key(keyboard, KEY_K, 0); break;
+        case 'f': key(keyboard, KEY_F, 1); key(keyboard, KEY_F, 0); break;
+        case 'g': key(keyboard, KEY_G, 1); key(keyboard, KEY_G, 0); break;
+        case '4': key(keyboard, KEY_4, 1); key(keyboard, KEY_4, 0); break;
         case 'b': key(keyboard, KEY_S, 1); break;
         case 'B': key(keyboard, KEY_S, 0); break;
         case 'W': key(keyboard, KEY_W, 0); break;
