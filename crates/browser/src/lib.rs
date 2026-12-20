@@ -34,6 +34,10 @@ impl Host {
         self.dirty = true;
     }
 
+    fn incoming_game(&self, len: usize) -> Option<Game> {
+        self.incoming.get(..len).and_then(Game::load)
+    }
+
     fn ensure_mesh(&mut self) {
         if self.dirty {
             self.game.mesh(&mut self.mesh);
@@ -122,9 +126,14 @@ pub extern "C" fn load_cap() -> usize {
     SAVE_BYTES
 }
 #[unsafe(no_mangle)]
+pub extern "C" fn check_save(len: usize) -> i32 {
+    with(|h| i32::from(h.incoming_game(len).is_some()))
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn load_save(len: usize) -> i32 {
     with(|h| {
-        let Some(game) = h.incoming.get(..len).and_then(Game::load) else {
+        let Some(game) = h.incoming_game(len) else {
             return 0;
         };
         h.game = game;
@@ -136,6 +145,21 @@ pub extern "C" fn load_save(len: usize) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checking_a_candidate_does_not_replace_the_world() {
+        game_reset(87);
+        let before = with(|h| h.game.save());
+        let revision = mesh_revision();
+        let other = Game::new(9).save();
+        with(|h| h.incoming.copy_from_slice(&other));
+        assert_eq!(check_save(SAVE_BYTES), 1);
+        assert_eq!(check_save(SAVE_BYTES + 1), 0);
+        with(|h| h.incoming[0] = 0);
+        assert_eq!(check_save(SAVE_BYTES), 0);
+        assert_eq!(mesh_revision(), revision);
+        assert_eq!(with(|h| h.game.save()), before);
+    }
 
     #[test]
     fn snapshot_and_mesh_lifecycle() {

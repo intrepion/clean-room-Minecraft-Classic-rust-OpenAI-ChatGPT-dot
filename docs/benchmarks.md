@@ -140,3 +140,10 @@ or from 3,719 to 3,893 with gzip `-n -9` (+174), on Omarchy using the
 same pinned Node/Astro toolchain. The Rust/WASM bundle and save format did
 not change. Backups are copied into a browser Blob only when requested;
 no file upload or persistent background work is used.
+
+### Offline backup restore
+
+The guard and restore panel increased the production entry script by 901
+bytes (+290 gzip `-n -9`) and the optimized browser WASM by 303 bytes
+(28,126 → 28,429). No save format or game-rule change. Validation runs
+only when selecting and confirming a file, never in the frame loop.

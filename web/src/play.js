@@ -42,14 +42,22 @@ export async function boot(root) {
 
   const msg = text => { q('#status').textContent=text; };
   const memory = () => api.memory.buffer;
+  function stage(bytes){
+    const cap=api.load_cap(), ptr=api.load_ptr();
+    if(bytes.length!==cap) return false;
+    new Uint8Array(memory(),ptr,cap).set(bytes);
+    return true;
+  }
+  function encode(bytes){
+    let encoded='';
+    for(let i=0;i<bytes.length;i+=8192) encoded+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    return btoa(encoded);
+  }
   try {
     const stored = localStorage.getItem(saveKey);
     if (stored) {
       const bytes = Uint8Array.from(atob(stored),c=>c.charCodeAt(0));
-      const ptr = api.load_ptr();
-      if (bytes.length > api.load_cap()) throw new Error('too large');
-      new Uint8Array(memory(),ptr,bytes.length).set(bytes);
-      if (!api.load_save(bytes.length)) throw new Error('incompatible');
+      if (!stage(bytes) || !api.load_save(bytes.length)) throw new Error('incompatible');
       msg('Local world restored.');
     } else msg('Ready · worlds save on this device.');
   } catch { msg('Could not restore the local save. Starting a fresh island.'); }
@@ -62,10 +70,7 @@ export async function boot(root) {
     clearTimeout(saveTimer);
     saveTimer=0;
     try {
-      const view=worldBytes();
-      let encoded='';
-      for(let i=0;i<view.length;i+=8192) encoded+=String.fromCharCode(...view.subarray(i,i+8192));
-      localStorage.setItem(saveKey,btoa(encoded));
+      localStorage.setItem(saveKey,encode(worldBytes()));
       msg('World saved on this device.');
     } catch { msg('Save unavailable. Your browser may have blocked local storage.'); }
   }
@@ -158,6 +163,46 @@ export async function boot(root) {
   document.addEventListener('pointerlockchange',()=>{ if(!coarse)setPlaying(document.pointerLockElement===canvas); });
   document.addEventListener('pointerlockerror',()=>msg('Mouse lock unavailable. Check your browser permissions.'));
   q('#enter').addEventListener('click',()=>{ audio.unlock(); if(coarse)setPlaying(true);else { try {canvas.requestPointerLock()?.catch(()=>msg('Mouse lock unavailable.'));} catch {msg('Mouse lock unavailable.');} } });
+  const picker=q('#restore-file'), confirmation=q('#restore-dialog');
+  let restoreBytes=null, restoreRequest=0;
+  q('#restore').addEventListener('click',()=>picker.click());
+  picker.addEventListener('change',async()=>{
+    const file=picker.files?.[0], request=++restoreRequest;
+    picker.value='';
+    if(!file) return;
+    try {
+      if(file.size!==api.load_cap()) throw new Error('size');
+      const bytes=new Uint8Array(await file.arrayBuffer());
+      if(request!==restoreRequest) return;
+      if(!stage(bytes)||!api.check_save(bytes.length)) throw new Error('invalid');
+      restoreBytes=bytes;
+      confirmation.showModal();
+    } catch {
+      if(request===restoreRequest) msg('Not a valid world backup. Your world was not changed.');
+    }
+  });
+  confirmation.addEventListener('close',()=>{restoreBytes=null;});
+  q('#restore-confirm').addEventListener('click',()=>{
+    const bytes=restoreBytes;
+    if(!bytes) return;
+    try {
+      // Recheck the staged bytes, then commit to storage before replacing the
+      // live world. The remaining load is synchronous and uses the same bytes.
+      if(!stage(bytes)||!api.check_save(bytes.length)) throw new Error('invalid');
+      localStorage.setItem(saveKey,encode(bytes));
+    } catch {
+      confirmation.close();
+      msg('Could not save the backup. Your world was not changed.');
+      return;
+    }
+    api.load_save(bytes.length);
+    clearTimeout(saveTimer);
+    saveTimer=0;
+    setPlaying(false);
+    dirty=true;
+    confirmation.close();
+    msg('Backup restored and saved on this device.');
+  });
   q('#save').addEventListener('click',save);
   q('#backup').addEventListener('click',backup);
   for(const b of root.querySelectorAll('[data-block]'))b.addEventListener('click',()=>select(+b.dataset.block));
@@ -195,6 +240,6 @@ export async function boot(root) {
   }
   for(const b of root.querySelectorAll('[data-edit]'))b.addEventListener('click',()=>edit(+b.dataset.edit));
   window.addEventListener('resize',()=>{dirty=true;queue();});
-  q('#enter').disabled=false;q('#save').disabled=false;q('#backup').disabled=false;
+  q('#enter').disabled=false;q('#save').disabled=false;q('#backup').disabled=false;q('#restore').disabled=false;
   queue();
 }
