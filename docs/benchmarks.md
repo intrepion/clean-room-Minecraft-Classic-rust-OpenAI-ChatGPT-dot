@@ -102,6 +102,29 @@ application input to redraw submission, not GPU completion, physical
 display latency, or a performance gate. No screen or user inputs are
 sampled.
 
+With access to a DRM render node, repeat the same input sequence on
+hardware OpenGL using the exact same diagnostic executable:
+
+```sh
+./scripts/smoke-desktop-linux.sh --hardware-gl-input-timing /dev/dri/renderD128 target/input-timing/release/ochre-desktop
+```
+
+The private compositor uses GLES instead of Pixman for this mode.
+The application must verify an integrated or discrete OpenGL adapter
+before a timing report is accepted. The JSON names that adapter.
+On Omarchy ARM64 (Apple M1 Pro, 1000×680), three interleaved fresh runs
+per mode yielded these ranges of per-run percentiles, with no missed
+presses (72 measured per mode):
+
+| Private compositor / application renderer | p50 | p95 |
+| --- | ---: | ---: |
+| Pixman / software GL | 14.0–14.7 ms | 21.8–23.6 ms |
+| GLES / Apple M1 Pro GL | 5.5–7.1 ms | 16.3–17.1 ms |
+
+Both the compositor and application backend configuration differ, so
+this is a comparison of two setups, not an isolated GPU speedup or
+a measurement of what reaches a physical display.
+
 ### Optional desktop controller size
 
 Omarchy ARM64, Rust 1.100.1, release profile (thin LTO and stripped symbols).

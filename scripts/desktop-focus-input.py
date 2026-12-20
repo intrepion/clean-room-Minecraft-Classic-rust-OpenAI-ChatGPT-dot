@@ -20,13 +20,21 @@ def wait_for(probe, label, timeout=5):
     raise RuntimeError(f"Did not observe {label}")
 
 
-def measure(send, log):
+def measure(send, log, *, hardware_gl=False):
     def readings():
         return log.read_text().splitlines()
 
     ready = wait_for(lambda: next((line for line in readings()
                                    if line.startswith("desktop input timing: ready ")), None),
                      "timing-mode first frame")
+    adapter = None
+    if hardware_gl:
+        marker = "desktop hardware GL adapter: "
+        tags = [line[len(marker):] for line in readings() if line.startswith(marker)]
+        if len(tags) != 1 or not tags[0].strip():
+            raise RuntimeError("No verified hardware GL adapter for the timing run")
+        adapter = tags[0]
+    backend = "hardware" if hardware_gl else "software"
     send("r")
     time.sleep(0.35)
     warmup, measured = 5, 24
@@ -52,13 +60,15 @@ def measure(send, log):
             send(press.upper())
     measured_ns = samples[warmup:]
     report = {
-        "workload": "wayland-app-accept-to-moving-frame-submit-software-gl",
+        "workload": f"wayland-app-accept-to-moving-frame-submit-{backend}-gl",
         "surface": ready.split()[-1],
         "warmup_completed": min(warmup, len(samples)),
         "requested_samples": measured,
         "samples_ns": measured_ns,
         "missed": missed,
     }
+    if hardware_gl:
+        report["hardware_gl_adapter"] = adapter
     if len(measured_ns) == measured:
         report["p50_ns"] = statistics.median(measured_ns)
         report["p95_ns"] = sorted(measured_ns)[(95 * measured + 99) // 100 - 1]
@@ -136,7 +146,8 @@ def main(mode, game, socket, work):
         # Wayland exposes the seat's keyboard capability before the game maps.
         wait_for(lambda: next((True for device in sway("-t", "get_inputs")
                                if device.get("type") == "keyboard"), None), "private keyboard")
-        app = launch(game, "--input-timing") if mode == "timing" else launch(game)
+        timing_flags = {"timing": "--input-timing", "hardware-timing": "--hardware-gl-input-timing"}
+        app = launch(game, timing_flags[mode]) if mode in timing_flags else launch(game)
         app_id = wait_for(lambda: exact_window(app.pid, "Ochre Reach | "), "game window")
         focus(app_id)
 
@@ -144,8 +155,8 @@ def main(mode, game, socket, work):
             keys.stdin.write(commands.encode("ascii"))
             keys.stdin.flush()
 
-        if mode == "timing":
-            measure(send, work / "game.log")
+        if mode in timing_flags:
+            measure(send, work / "game.log", hardware_gl=mode == "hardware-timing")
             keys.stdin.close()
             if keys.wait(timeout=3):
                 raise RuntimeError("Virtual keyboard exited unsuccessfully")
