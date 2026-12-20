@@ -84,9 +84,11 @@ folder rejects the export, use the same local-first approach.
 On the destination, choose **Restore backup** in the browser or use the
 [desktop restore command](#restore-a-backup-to-the-desktop-save). Back up
 any world you want to keep before replacing it. This is a manual copy,
-not sync; later edits stay on the device where you made them. The native
-iOS and Android apps do not import or export backups yet; their local
-saves are separate from the browser.
+not sync; later edits stay on the device where you made them.
+
+On iOS, tap **Backup** and choose a destination in Files to export the
+current island to desktop or browser. iOS does not import backups yet, and
+Android does not import or export them yet.
 
 To exercise this transfer in Chromium, build the desktop binary and site,
 start the site preview on loopback, and use an isolated save directory
