@@ -1,6 +1,6 @@
 // Against `npm run preview -- --port 4321` after building the game and site.
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rename,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {once} from 'node:events';
@@ -599,7 +599,7 @@ try {
     assert.ok((await saved())===liveSave,'A stale restore overwrote the newer save');
     assert.match(await stale("document.querySelector('#status').textContent"),/another tab/);
     // The old tab can still export its untouched live world.
-    await rm(join(downloads,'ochre-reach.ocr'));
+    await rename(join(downloads,'ochre-reach.ocr'),join(downloads,'island-before-clear.ocr'));
     await stale("document.querySelector('#backup').click()");
     assert.deepEqual(await retry(()=>readFile(join(downloads,'ochre-reach.ocr')),'Older tab could not back up'),Buffer.from(startingSave,'base64'));
     await send('Target.closeTarget',{targetId});
@@ -699,6 +699,26 @@ try {
     assert.ok((await saved())===liveSave,'Valid backup was not restored after preserving the unreadable value');
     assert.ok((await recovery())===invalidSnapshot,'Restore did not preserve the exact unreadable snapshot');
     console.log('Unreadable local save protection passed: autosave copied the original, blocked replacement preserved both values, and restore kept the original bytes.');
+
+    if(loopback && !cutover && !nativeBackup){
+      // Clear only the localhost origin in the test launcher’s disposable profile.
+      const origin=new URL(base).origin;
+      assert.equal(await evaluate('location.origin'),origin);
+      await send('Page.navigate',{url:'about:blank'});
+      await retry(()=>evaluate("location.href==='about:blank'"),'Test page did not leave the origin before clearing');
+      await send('Storage.clearDataForOrigin',{origin,storageTypes:'all'});
+      await send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+      await send('Page.navigate',{url:base});
+      await retry(ready,'Game did not reopen after clearing site data');
+      assert.equal(await saved(),null,'Clearing site data did not remove the browser save');
+      assert.equal(await recovery(),null,'Clearing site data did not remove the in-browser recovery copy');
+      assert.deepEqual(await readFile(join(downloads,'island-before-clear.ocr')),backup);
+      await chooseBackup('island-before-clear.ocr');
+      await retry(confirmOpen,'Downloaded backup did not open after clearing site data');
+      await tap('#restore-confirm');
+      assert.ok((await saved())===liveSave,'Downloaded backup did not restore the exact edited world');
+      console.log('Downloaded backup restored the exact edited island after clearing site data.');
+    }
 
     await send('Emulation.setDeviceMetricsOverride',{width:320,height:740,deviceScaleFactor:1,mobile:true});
     await retry(()=>evaluate("innerWidth===320"),'Narrow view did not resize');
