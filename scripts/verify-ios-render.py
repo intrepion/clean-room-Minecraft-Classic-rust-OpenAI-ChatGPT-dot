@@ -1,6 +1,7 @@
 """Launch the exact bundle on a throwaway iPhone simulator and sample its frame."""
 import json
 import pathlib
+import subprocess
 import sys
 import tempfile
 import time
@@ -15,6 +16,21 @@ def verify_shader_bundle(app):
     if (app / "Island.metal").exists():
         raise RuntimeError("iOS bundle should not ship Metal source")
     print("iOS shader bundle: compiled library present; no Metal source", flush=True)
+
+
+def verify_frame(phone, png, sampler):
+    for attempt in range(1, 9):
+        time.sleep(2)
+        # Do not feed a partial or previous capture to the sampler.
+        png.unlink(missing_ok=True)
+        try:
+            sim("io", phone, "screenshot", str(png), timeout=12)
+        except subprocess.TimeoutExpired:
+            print(f"iOS frame capture timed out ({attempt}/8); no pixels checked", flush=True)
+            continue
+        if run(sampler, str(png), check=False).returncode == 0:
+            return
+    raise RuntimeError("iOS did not show the expected terrain and sky")
 
 
 def verify(app):
@@ -38,13 +54,7 @@ def verify(app):
             sim("install", phone, str(app), timeout=105)
             print("Launching Ochre Reach", flush=True)
             sim("launch", phone, "com.intrepion.ochrereach", timeout=90)
-            png = str(root / "frame.png")
-            for _ in range(8):
-                time.sleep(2)
-                sim("io", phone, "screenshot", png, timeout=12)
-                if run(sampler, png, check=False).returncode == 0:
-                    return
-            raise RuntimeError("iOS did not show the expected terrain and sky")
+            verify_frame(phone, root / "frame.png", sampler)
         finally:
             sim("shutdown", phone, check=False)
             sim("delete", phone)
