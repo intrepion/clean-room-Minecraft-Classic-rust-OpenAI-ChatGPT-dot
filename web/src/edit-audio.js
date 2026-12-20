@@ -21,8 +21,8 @@ function renderCue(context, placing) {
   return sound;
 }
 
-export function editAudio() {
-  let context, bus, enabled = true;
+export function editAudio(initiallyEnabled = true) {
+  let context, bus, enabled = initiallyEnabled;
   const cues = [];
   let voices = 0;
   function unlock() {

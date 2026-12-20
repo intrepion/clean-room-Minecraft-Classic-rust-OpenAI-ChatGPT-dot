@@ -711,8 +711,22 @@ try {
     await evaluate('window.__ochreBeforeReload = true');
     await send('Page.reload');
     await retry(()=>evaluate("!window.__ochreBeforeReload && document.querySelector('#restore')?.disabled===false"),'Restore screen did not load offline');
+    assert.equal(await evaluate("document.querySelector('#sound').getAttribute('aria-pressed')"),'false',
+      'Mute did not survive offline reload');
     const saved=()=>evaluate("localStorage.getItem('ochre-reach:world:v1')");
     assert.equal(await saved(),startingSave);
+    await evaluate("window.ochreOriginalPreferenceWrite=Storage.prototype.setItem;Storage.prototype.setItem=()=>{throw new Error('test preference write denial')}");
+    try {
+      await tap('#sound');
+      assert.equal(await evaluate("document.querySelector('#sound').getAttribute('aria-pressed')"),'true',
+        'The Sound button did not work when preference writes were blocked');
+      await tap('#sound');
+      assert.equal(await evaluate("document.querySelector('#sound').getAttribute('aria-pressed')"),'false');
+    } finally {
+      await evaluate("Storage.prototype.setItem=window.ochreOriginalPreferenceWrite");
+    }
+    assert.equal(await saved(),startingSave,'Changing sound altered the world save');
+    console.log('Browser sound preference passed: mute survived an offline reload and blocked storage did not disable the toggle.');
     const chooseBackup=async name=>{
       const {root:{nodeId}}=await send('DOM.getDocument');
       const input=await send('DOM.querySelector',{nodeId,selector:'#restore-file'});

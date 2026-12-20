@@ -29,6 +29,7 @@ const cross = ([a,b,c],[x,y,z]) => [b*z-c*y,c*x-a*z,a*y-b*x];
 const unit = v => v.map(x=>x/(Math.hypot(...v)||1));
 const saveKey = 'ochre-reach:world:v1';
 const recoveryKey = saveKey + ':unreadable';
+const soundKey = 'ochre-reach:edit-sounds:v1';
 const fixedStep = 1000 / 60;
 const keyboardLookStep=8;
 const lookKeys=new Set(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown']);
@@ -140,8 +141,17 @@ export async function boot(root) {
     return ['eye','forward','right','up','scale'].map(n=>gl.getUniformLocation(program,n));
   }
   let uniforms=gl.isContextLost()?null:prepareGraphics();
-  const audio=editAudio(), sound=q('#sound');
-  function toggleSound(){ sound.setAttribute('aria-pressed',String(audio.toggle())); }
+  let initiallyAudible=true;
+  try { initiallyAudible=localStorage.getItem(soundKey)!=='off'; }
+  catch { /* Preferences must not prevent play. */ }
+  const audio=editAudio(initiallyAudible), sound=q('#sound');
+  sound.setAttribute('aria-pressed',String(initiallyAudible));
+  function toggleSound(){
+    const enabled=audio.toggle();
+    sound.setAttribute('aria-pressed',String(enabled));
+    try { localStorage.setItem(soundKey,enabled?'on':'off'); }
+    catch { /* The current session still honors the button. */ }
+  }
   sound.addEventListener('click',toggleSound);
   const coarse=matchMedia('(pointer: coarse)').matches;
   const keys=new Set();
