@@ -20,3 +20,5 @@ header,footer{position:absolute;left:0;right:0;display:flex;align-items:center;j
   #intro p{margin:.35rem 0}
   .touch{bottom:3.6rem}
 }
+
+#touch-pause{display:block;margin-inline-start:auto}
