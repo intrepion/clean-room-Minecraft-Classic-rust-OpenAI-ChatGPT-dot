@@ -208,11 +208,15 @@ def main(mode, game, socket, work):
         keyboard_socket = work / "run" / os.environ["WAYLAND_DISPLAY"]
         if keyboard_socket.parent != work / "run" or not keyboard_socket.is_socket():
             raise RuntimeError("Missing private Wayland socket")
-        keys = subprocess.Popen([work / "keyboard", keyboard_socket], stdin=subprocess.PIPE)
+        helper_args = [work / "keyboard", keyboard_socket]
+        if mode == "save-lifecycle":
+            helper_args.append("--pointer")
+        keys = subprocess.Popen(helper_args, stdin=subprocess.PIPE)
         processes.append(keys)
         # Wayland exposes the seat's keyboard capability before the game maps.
-        wait_for(lambda: next((True for device in sway("-t", "get_inputs")
-                               if device.get("type") == "keyboard"), None), "private keyboard")
+        needed = {"keyboard", "pointer"} if mode == "save-lifecycle" else {"keyboard"}
+        wait_for(lambda: needed.issubset(d.get("type") for d in sway("-t", "get_inputs")),
+                 "private input devices")
         def send(commands):
             keys.stdin.write(commands.encode("ascii"))
             keys.stdin.flush()
@@ -269,8 +273,39 @@ def main(mode, game, socket, work):
             if save.read_bytes() != closed_snapshot:
                 raise RuntimeError("Reopened desktop did not load the exact saved world")
             close_game(app)
+            # Use a normal save with a known downward view so the edit has a
+            # nearby target without depending on pointer acceleration.
+            edit_data = work / "edit-data"
+            edit_save = edit_data / "Ochre Reach/island.save"
+            edit_save.parent.mkdir(parents=True)
+            aimed = bytearray(default)
+            struct.pack_into("<i", aimed, 24, -750)
+            edit_save.write_bytes(aimed)
+            edit_env = {**game_env, "XDG_DATA_HOME": str(edit_data)}
+            app, _ = open_game(env=edit_env)
+            send("mr")
+            # Give the compositor and game time to negotiate pointer capture
+            # before the next click goes through the ordinary break handler.
+            time.sleep(0.15)
+            send("c")
+            time.sleep(0.15)
+            close_game(app)
+            edited = edit_save.read_bytes()
+            delta = [(a, b) for a, b in zip(aimed[28:], edited[28:], strict=True) if a != b]
+            if len(delta) != 1 or delta[0][0] not in range(1, 6) or delta[0][1] != 0:
+                raise RuntimeError(f"Expected one solid voxel to be removed; {len(delta)} voxel(s) changed")
+
+            app, _ = open_game(env=edit_env)
+            save = edit_save
+            stat = save.stat()
+            position = (stat.st_ino, stat.st_mtime_ns)
+            send("s")
+            read_position("fresh F5 save after reopening the edited world")
+            if save.read_bytes() != edited:
+                raise RuntimeError("Reopened desktop did not load the exact edited world")
+            close_game(app)
             finish_keyboard()
-            print(f"desktop save lifecycle: normal close and fresh reopen matched {len(closed_snapshot)} bytes")
+            print("desktop save lifecycle: player position and one broken block survived normal close/reopen")
             return
 
         if mode == "pause-buffers":
