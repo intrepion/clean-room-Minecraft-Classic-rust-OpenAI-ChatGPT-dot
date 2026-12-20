@@ -17,7 +17,8 @@ if([pacing,visual,printReference,desktop].filter(Boolean).length>1) throw new Er
 const nativePath=process.env.TEST_NATIVE_BACKUP;
 if(nativePath && specialized) throw new Error('Choose native backup or a specialized browser mode');
 const base=process.env.TEST_URL || 'http://127.0.0.1:4321/';
-if((specialized||nativePath) && !['http://127.0.0.1','http://localhost'].some(host=>new URL(base).origin.replace(/:[0-9]+$/,'')===host))
+const loopback=['127.0.0.1','localhost'].includes(new URL(base).hostname) && new URL(base).protocol==='http:';
+if((specialized||nativePath) && !loopback)
   throw new Error('Specialized browser checks require a loopback preview URL');
 const nativeBackup=nativePath ? await readFile(resolve(nativePath)) : null;
 if(nativeBackup && (nativeBackup.length!==55324 || nativeBackup.toString('ascii',0,4)!=='OCR1'))
@@ -329,6 +330,40 @@ try {
     await evaluate("document.querySelector('#save').click()");
     assert.equal(await voxels(),afterEdit);
     await retry(()=>evaluate("document.querySelector('#game')?.hasAttribute('data-offline-ready')"),'Offline assets did not cache');
+    if(loopback){
+      // Simulate an incomplete rollout without requesting any fake assets on Pages.
+      // Omit the old hashed assets: pruning before replacement would break offline.
+      await evaluate(`(async()=>{
+        try{
+          const {active,scope}=await navigator.serviceWorker.ready;
+          const cache=await caches.open('ochre-reach:static:v1:'+scope);
+          const wasm=new URL('game.wasm',scope).href;
+          const missing=new URL('_astro/ochre-test-missing-rollout.js',scope).href;
+          if((await fetch(missing)).status!==404)throw new Error('Missing rollout asset must return 404');
+          const snapshot=async()=>Promise.all((await cache.keys()).map(async request=>[
+            request.url, new Uint8Array(await (await cache.match(request)).arrayBuffer()),
+          ]));
+          const before=new Map(await snapshot());
+          if(!before.has(scope)||!before.has(wasm)||![...before.keys()].some(url=>url.startsWith(scope+'_astro/')))
+            throw new Error('Original offline bundle was not fully cached');
+          const channel=new MessageChannel();
+          const reply=await new Promise(resolve=>{
+            const timer=setTimeout(()=>resolve('timeout'),5000);
+            channel.port1.onmessage=({data})=>{clearTimeout(timer);resolve(data);};
+            active.postMessage({type:'cache-assets',urls:[scope,wasm,missing]},[channel.port2]);
+          });
+          channel.port1.close();
+          if(reply!=='unavailable')throw new Error('Failed refresh reported '+reply);
+          const after=await snapshot();
+          if(after.length!==before.size||after.some(([url,bytes])=>{
+            const original=before.get(url);
+            return !original||original.length!==bytes.length||bytes.some((byte,i)=>byte!==original[i]);
+          }))throw new Error('Failed refresh changed the cached bundle');
+          window.ochreRefreshResult='preserved';
+        }catch(error){window.ochreRefreshResult=error.message;}
+      })();void 0`);
+      assert.equal(await retry(()=>evaluate('window.ochreRefreshResult'),'Offline refresh check timed out'),'preserved');
+    }
     await send('Network.enable');
     await send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
     await evaluate('window.__ochreBeforeReload = true');
@@ -337,6 +372,7 @@ try {
     assert.equal(await evaluate("document.querySelector('#status').textContent"),'Local world restored.');
     await evaluate("document.querySelector('#save').click()");
     assert.equal(await voxels(),afterEdit);
+    if(loopback)console.log('Incomplete offline update preserved the cached bundle and edited world.');
     await tap('#enter');
     await wait(100);
     await tap('[data-edit="1"]');
