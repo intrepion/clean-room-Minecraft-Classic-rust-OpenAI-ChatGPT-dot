@@ -148,8 +148,25 @@ private fun checkLocalStorage() {
         }
         val placed = IslandStorage.open(file, 0).use { storage ->
             check(storage.canSave && storage.island.snapshot().contentEquals(broken))
-            check(storage.island.edit(IslandSession.Edit.OCHRE))
+            var chosen = BuildingMaterial.OCHRE
+            val offset = 28 + 10 * 48 * 48 + 28 * 48 + 24
+            check(broken[offset] == 0.toByte())
+            for (expected in 1..5) {
+                check(chosen.edit.code == expected)
+                IslandSession.restore(broken).use { isolated ->
+                    check(isolated.edit(chosen.edit))
+                    val expectedSave = broken.copyOf().apply { this[offset] = expected.toByte() }
+                    check(isolated.snapshot().contentEquals(expectedSave))
+                }
+                chosen = chosen.next()
+                check(storage.island.snapshot().contentEquals(broken))
+            }
+            check(chosen == BuildingMaterial.OCHRE)
+            repeat(3) { chosen = chosen.next() }
+            check(chosen == BuildingMaterial.TIMBER)
+            check(storage.island.edit(chosen.edit))
             val bytes = storage.island.snapshot()
+            check(bytes.contentEquals(broken.copyOf().apply { this[offset] = 4 }))
             check(storage.save() && Files.readAllBytes(file).contentEquals(bytes))
             bytes
         }
