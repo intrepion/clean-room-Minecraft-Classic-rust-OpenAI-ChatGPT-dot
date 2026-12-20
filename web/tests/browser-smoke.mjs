@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,resolve} from 'node:path';
 import {once} from 'node:events';
 import {setTimeout as wait} from 'node:timers/promises';
 import {captureScene,differences} from './visual-reference.mjs';
@@ -12,9 +12,14 @@ const pacing=process.argv.includes('--draw-pacing');
 const visual=process.argv.includes('--visual-reference');
 const printReference=process.argv.includes('--print-visual-reference');
 if(Number(pacing)+Number(visual)+Number(printReference)>1) throw new Error('Select one specialized browser check');
+const nativePath=process.env.TEST_NATIVE_BACKUP;
+if(nativePath && (pacing||visual||printReference)) throw new Error('Choose native backup or a specialized browser mode');
 const base=process.env.TEST_URL || 'http://127.0.0.1:4321/';
-if((pacing||visual||printReference) && !['http://127.0.0.1','http://localhost'].some(host=>new URL(base).origin.replace(/:[0-9]+$/,'')===host))
+if((pacing||visual||printReference||nativePath) && !['http://127.0.0.1','http://localhost'].some(host=>new URL(base).origin.replace(/:[0-9]+$/,'')===host))
   throw new Error('Specialized browser checks require a loopback preview URL');
+const nativeBackup=nativePath ? await readFile(resolve(nativePath)) : null;
+if(nativeBackup && (nativeBackup.length!==55324 || nativeBackup.toString('ascii',0,4)!=='OCR1'))
+  throw new Error('Native backup fixture must be a complete OCR1 file');
 const browser=await launchChromium();
 let socket,downloads;
 async function retry(fn,label){
@@ -29,8 +34,10 @@ try {
   let next=0;
   const requests=new Map();
   const failures=[];
+  let chooserNode;
   socket.addEventListener('message',e=>{
     const m=JSON.parse(e.data);
+    if(m.method==='Page.fileChooserOpened')chooserNode=m.params.backendNodeId;
     if(m.method==='Runtime.exceptionThrown')failures.push(m.params.exceptionDetails.text);
     const p=requests.get(m.id);
     if(p){requests.delete(m.id);m.error?p.reject(new Error(m.error.message)):p.resolve(m.result);}
@@ -302,6 +309,28 @@ try {
     await retry(()=>evaluate("!window.__ochreBeforeReload && document.querySelector('#save')?.disabled===false"),'Restored backup did not reload offline');
     await evaluate("document.querySelector('#save').click()");
     assert.equal(await saved(),liveSave);
+    if(nativeBackup){
+      // Use the actual visible button and the file chooser it opens. The process is
+      // offline and must still be on our loopback fixture before receiving the file.
+      assert.equal(await evaluate('location.origin'),new URL(base).origin);
+      const expected=nativeBackup.toString('base64');
+      assert.notEqual(expected,liveSave,'Native fixture must differ from the current browser world');
+      const fixture=join(downloads,'native-desktop.ocr');
+      await writeFile(fixture,nativeBackup);
+      await send('Page.setInterceptFileChooserDialog',{enabled:true});
+      await tap('#restore');
+      const backendNodeId=await retry(()=>chooserNode,'Restore button did not open a file chooser');
+      await send('DOM.setFileInputFiles',{backendNodeId,files:[fixture]});
+      await retry(confirmOpen,'Native desktop export did not ask for confirmation');
+      await tap('#restore-confirm');
+      assert.equal(await saved(),expected,'Restore did not commit the exact native snapshot');
+      await evaluate('window.__ochreBeforeReload = true');
+      await send('Page.reload');
+      await retry(()=>evaluate("!window.__ochreBeforeReload && document.querySelector('#save')?.disabled===false"),'Native snapshot did not reload offline');
+      await evaluate("document.querySelector('#save').click()");
+      assert.equal(await saved(),expected,'Offline startup did not load the native snapshot');
+      console.log('Native desktop export restored through the browser UI and saved byte-for-byte after offline reload.');
+    }
     await send('Emulation.setDeviceMetricsOverride',{width:320,height:740,deviceScaleFactor:1,mobile:true});
     await retry(()=>evaluate("innerWidth===320"),'Narrow view did not resize');
     assert.ok(await evaluate("document.querySelector('#backup').getBoundingClientRect().right <= innerWidth"));
