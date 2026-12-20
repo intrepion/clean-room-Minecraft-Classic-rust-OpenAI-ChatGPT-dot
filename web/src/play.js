@@ -53,8 +53,9 @@ export async function boot(root) {
     for(let i=0;i<bytes.length;i+=8192) encoded+=String.fromCharCode(...bytes.subarray(i,i+8192));
     return btoa(encoded);
   }
+  let lastStored;
   try {
-    const stored = localStorage.getItem(saveKey);
+    const stored = lastStored = localStorage.getItem(saveKey);
     if (stored) {
       const bytes = Uint8Array.from(atob(stored),c=>c.charCodeAt(0));
       if (!stage(bytes) || !api.load_save(bytes.length)) throw new Error('incompatible');
@@ -66,11 +67,21 @@ export async function boot(root) {
     const ptr=api.save_ptr(), size=api.save_len();
     return new Uint8Array(memory(),ptr,size);
   }
+  const staleSaveMessage='World changed in another tab. Back up this tab before reloading.';
+  function writeWorld(bytes){
+    const encoded=encode(bytes);
+    // Catch already-committed changes without replacing the live world.
+    // localStorage is not a transaction across truly simultaneous writers.
+    if(localStorage.getItem(saveKey)!==lastStored) return false;
+    localStorage.setItem(saveKey,encoded);
+    lastStored=encoded;
+    return true;
+  }
   function save() {
     clearTimeout(saveTimer);
     saveTimer=0;
     try {
-      localStorage.setItem(saveKey,encode(worldBytes()));
+      if(!writeWorld(worldBytes())) { msg(staleSaveMessage);return; }
       msg('World saved on this device.');
     } catch { msg('Save unavailable. Your browser may have blocked local storage.'); }
   }
@@ -189,7 +200,7 @@ export async function boot(root) {
       // Recheck the staged bytes, then commit to storage before replacing the
       // live world. The remaining load is synchronous and uses the same bytes.
       if(!stage(bytes)||!api.check_save(bytes.length)) throw new Error('invalid');
-      localStorage.setItem(saveKey,encode(bytes));
+      if(!writeWorld(bytes)) { confirmation.close();msg(staleSaveMessage);return; }
     } catch {
       confirmation.close();
       msg('Could not save the backup. Your world was not changed.');
