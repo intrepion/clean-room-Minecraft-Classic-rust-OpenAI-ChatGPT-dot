@@ -1,11 +1,13 @@
 """Exercise native backup commands against the browser-parity replay."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import os
 from pathlib import Path
 import struct
 import subprocess
 import sys
+from threading import Barrier
 from tempfile import TemporaryDirectory
 
 # Same 600-tick snapshot verified byte-for-byte by verify-replay.mjs.
@@ -22,11 +24,14 @@ def verify(game, replay):
         slot = save_home / "Ochre Reach/island.save"
         fixture, invalid, output = (root / name for name in ("replay world.ocr", "truncated.ocr", "export world.ocr"))
 
-        def run(exe, *args, expect_success=True):
-            result = subprocess.run(
-                [str(exe), *map(str, args)], cwd=root, env=env,
+        def invoke(exe, *args, profile_env=env):
+            return subprocess.run(
+                [str(exe), *map(str, args)], cwd=root, env=profile_env,
                 stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
             )
+
+        def run(exe, *args, expect_success=True):
+            result = invoke(exe, *args)
             if (result.returncode == 0) != expect_success:
                 message = (result.stdout + result.stderr).decode(errors="replace").strip()
                 raise RuntimeError(f"{exe.name} {args[0]}: unexpected status {result.returncode}: {message}")
@@ -59,6 +64,38 @@ def verify(game, replay):
         run(game, "--export-backup", output, expect_success=False)
         if output.read_bytes() != sentinel or slot.read_bytes() != expected:
             raise RuntimeError("Export collision changed an existing file")
+        # Use two real processes so their destination checks and temporary
+        # file publication can overlap, as if two shells restored together.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for i in range(4):
+                profile = root / f"concurrent profile {i}"
+                profile_env = {**env, **dict.fromkeys(
+                    ("HOME", "LOCALAPPDATA", "XDG_DATA_HOME"), str(profile)
+                )}
+                normal = profile / "Library/Application Support" if sys.platform == "darwin" else profile
+                concurrent_slot = normal / "Ochre Reach/island.save"
+                ready = Barrier(2, timeout=5)
+
+                def concurrent_restore(source):
+                    ready.wait()
+                    return invoke(game, "--restore-backup", source, profile_env=profile_env)
+
+                sources = (fixture, replacement)
+                jobs = [pool.submit(concurrent_restore, source) for source in sources]
+                results = [job.result() for job in jobs]
+                winners = [k for k, result in enumerate(results) if result.returncode == 0]
+                if len(winners) != 1:
+                    raise RuntimeError("Expected exactly one successful concurrent restore")
+                winner = winners[0]
+                if b"already exists" not in results[1 - winner].stderr.lower():
+                    raise RuntimeError("Losing restore did not report an existing destination")
+                if concurrent_slot.read_bytes() != sources[winner].read_bytes():
+                    raise RuntimeError("Concurrent restore did not preserve the winning snapshot")
+                if list(concurrent_slot.parent.iterdir()) != [concurrent_slot]:
+                    raise RuntimeError("Concurrent restores left temporary files")
+        if fixture.read_bytes() != expected or replacement.read_bytes() != rotated:
+            raise RuntimeError("Concurrent restores changed a source backup")
+        print("PASS: concurrent restore published exactly one intact save per attempt, with no temporary files.")
         return len(expected)
 
 
