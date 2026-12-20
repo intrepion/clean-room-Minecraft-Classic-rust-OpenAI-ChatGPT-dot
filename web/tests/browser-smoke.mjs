@@ -455,6 +455,64 @@ try {
       assert.equal(await saved(),expected,'Offline startup did not load the native snapshot');
       console.log('Native desktop export restored through the browser UI and saved byte-for-byte after offline reload.');
     }
+    // Corrupt only this disposable profile, while the game is offline.
+    await writeFile(join(downloads,'recovery-fixture.ocr'),backup);
+    const recoveryKey='ochre-reach:world:v1:unreadable';
+    const recovery=()=>evaluate(`localStorage.getItem(${JSON.stringify(recoveryKey)})`);
+    const status=()=>evaluate("document.querySelector('#status').textContent");
+    async function reopenWithUnreadable(value) {
+      await evaluate(`localStorage.setItem('ochre-reach:world:v1',${JSON.stringify(value)});window.__ochreBeforeReload=true`);
+      await send('Page.reload');
+      await retry(()=>evaluate("!window.__ochreBeforeReload && document.querySelector('#save')?.disabled===false"),'Unreadable-save fallback did not boot offline');
+      assert.match(await status(),/Could not restore/);
+      assert.ok((await saved())===value,'Startup must not change the unreadable data');
+    }
+    const unreadable='not base64 !';
+    await reopenWithUnreadable(unreadable);
+    assert.equal(await recovery(),null,'No unrelated recovery data should exist yet');
+    // A real downward touch gesture lets a block break trigger normal autosave.
+    await tap('#enter');
+    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:60,y:120}]});
+    await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:60,y:350}]});
+    await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await wait(100);
+    await evaluate("document.querySelector('[data-edit=\"0\"]').click()");
+    await retry(async()=>await saved()!==unreadable,'Block edit did not autosave');
+    assert.equal(await recovery(),unreadable,'The first autosave did not preserve the original unreadable value');
+    const editedFallback=Buffer.from(await saved(),'base64');
+    const spawn=Buffer.from(startingSave,'base64');
+    assert.equal(editedFallback.toString('ascii',0,4),'OCR1');
+    assert.equal([...editedFallback.subarray(28)].filter((v,i)=>v!==spawn[i+28]).length,1);
+
+    const invalidSnapshot=corrupt.toString('base64');
+    await reopenWithUnreadable(invalidSnapshot);
+    await evaluate("document.querySelector('#save').click()");
+    assert.ok((await saved())===invalidSnapshot,'Saving overwrote unreadable data when the recovery slot was occupied');
+    assert.equal(await recovery(),unreadable,'Saving replaced the earlier recovery copy');
+    await chooseBackup('recovery-fixture.ocr');
+    await retry(confirmOpen,'Restore did not open on the fallback world');
+    await evaluate("document.querySelector('#restore-confirm').click()");
+    assert.ok((await saved())===invalidSnapshot,'Restore bypassed the occupied recovery slot');
+    assert.equal(await recovery(),unreadable,'Restore replaced the earlier recovery copy');
+
+    // Simulate denial of the recovery write without disabling the normal save key.
+    await evaluate(`localStorage.removeItem(${JSON.stringify(recoveryKey)});
+      window.originalSetItem=Storage.prototype.setItem;
+      Storage.prototype.setItem=function(key,value){
+        if(key===${JSON.stringify(recoveryKey)})throw new DOMException('test quota','QuotaExceededError');
+        return originalSetItem.call(this,key,value);
+      }`);
+    await evaluate("document.querySelector('#save').click()");
+    assert.ok((await saved())===invalidSnapshot,'The original save changed despite a denied recovery write');
+    assert.equal(await recovery(),null);
+    await evaluate("Storage.prototype.setItem=window.originalSetItem");
+    await chooseBackup('recovery-fixture.ocr');
+    await retry(confirmOpen,'Restore did not reopen after resolving storage denial');
+    await evaluate("document.querySelector('#restore-confirm').click()");
+    assert.ok((await saved())===liveSave,'Valid backup was not restored after preserving the unreadable value');
+    assert.ok((await recovery())===invalidSnapshot,'Restore did not preserve the exact unreadable snapshot');
+    console.log('Unreadable local save protection passed: autosave copied the original, blocked replacement preserved both values, and restore kept the original bytes.');
+
     await send('Emulation.setDeviceMetricsOverride',{width:320,height:740,deviceScaleFactor:1,mobile:true});
     await retry(()=>evaluate("innerWidth===320"),'Narrow view did not resize');
     assert.ok(await evaluate("document.querySelector('#backup').getBoundingClientRect().right <= innerWidth"));
