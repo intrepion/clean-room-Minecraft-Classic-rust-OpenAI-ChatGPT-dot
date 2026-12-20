@@ -2,6 +2,7 @@
 import json
 import os
 import random
+import re
 import statistics
 from pathlib import Path
 import struct
@@ -77,6 +78,72 @@ def measure(send, log, *, hardware_gl=False):
         raise RuntimeError("Timing run incomplete; no percentile summary")
 
 
+def cpu_ticks(stat_line):
+    # Fields 14–15 follow the last ')' in comm; child CPU is excluded.
+    rest = stat_line.rsplit(")", 1)[1].split()
+    return int(rest[11]) + int(rest[12])
+
+
+def attached_buffers(log):
+    return len(re.findall(rb"wl_surface[@#][0-9]+\.attach\(wl_buffer[@#][0-9]+,", log))
+
+
+def pause_probe(app, send, log, read_position, *, trace):
+    stat = Path(f"/proc/{app.pid}/stat")
+
+    def sample(seconds):
+        def counter():
+            if app.poll() is not None:
+                raise RuntimeError("Desktop exited during the pause probe")
+            return attached_buffers(log.read_bytes()) if trace else cpu_ticks(stat.read_text())
+
+        before = counter()
+        started = time.monotonic_ns()
+        time.sleep(seconds)
+        elapsed = time.monotonic_ns() - started
+        delta = counter() - before
+        if trace:
+            return {"wall_ns": elapsed, "non_null_buffer_attachments": delta}
+        hz = os.sysconf("SC_CLK_TCK")
+        return {"wall_ns": elapsed, "process_cpu_ticks": delta, "ticks_per_second": hz,
+                "percent_of_one_cpu": 100 * delta * 1e9 / hz / elapsed}
+
+    send("s")
+    initial = read_position("save before resuming")
+    if trace:
+        wait_for(lambda: attached_buffers(log.read_bytes()) or None, "initial game buffer")
+    send("rw")
+    moving = sample(1.0)
+    send("s")
+    before_pause = read_position("save while moving")
+    if before_pause == initial:
+        raise RuntimeError("Could not move after resuming")
+    if trace:
+        before_panel = attached_buffers(log.read_bytes())
+    send("es")
+    paused_at = read_position("save after Escape")
+    if trace:
+        wait_for(lambda: attached_buffers(log.read_bytes()) > before_panel or None, "pause panel buffer")
+    time.sleep(0.35)
+    paused = sample(5.0)
+    send("s")
+    if read_position("save after steady pause") != paused_at:
+        raise RuntimeError("Player moved while the app was paused")
+    send("Wrw")
+    time.sleep(0.25)
+    send("Ws")
+    if read_position("save after resuming again") == paused_at:
+        raise RuntimeError("Fresh movement failed after the pause interval")
+    print(json.dumps({
+        "workload": "moving versus focused escape pause on isolated software Wayland",
+        "wayland_client_debug": trace,
+        "moving": moving,
+        "paused": paused,
+    }))
+    if trace and (not moving["non_null_buffer_attachments"] or paused["non_null_buffer_attachments"]):
+        raise RuntimeError("Expected active attachments and no steady paused attachments")
+
+
 def main(mode, game, socket, work):
     if Path(socket).parent != work / "run" or os.environ.get("XDG_DATA_HOME") != str(work / "data"):
         raise RuntimeError("Need the smoke harness's private compositor and data directory")
@@ -128,9 +195,9 @@ def main(mode, game, socket, work):
         position, coords = wait_for(snapshot, label)
         return coords
 
-    def launch(*args):
+    def launch(*args, env=None):
         with (work / ("game.log" if args[0] == game else "input-helper.log")).open("ab") as log:
-            proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+            proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env)
         processes.append(proc)
         return proc
 
@@ -147,7 +214,11 @@ def main(mode, game, socket, work):
         wait_for(lambda: next((True for device in sway("-t", "get_inputs")
                                if device.get("type") == "keyboard"), None), "private keyboard")
         timing_flags = {"timing": "--input-timing", "hardware-timing": "--hardware-gl-input-timing"}
-        app = launch(game, timing_flags[mode]) if mode in timing_flags else launch(game)
+        game_env = {k: v for k, v in os.environ.items() if k != "WAYLAND_DEBUG"}
+        if mode == "pause-buffers":
+            game_env["WAYLAND_DEBUG"] = "client"
+        app_args = [timing_flags[mode]] if mode in timing_flags else []
+        app = launch(game, *app_args, env=game_env)
         app_id = wait_for(lambda: exact_window(app.pid, "Ochre Reach | "), "game window")
         focus(app_id)
 
@@ -155,6 +226,12 @@ def main(mode, game, socket, work):
             keys.stdin.write(commands.encode("ascii"))
             keys.stdin.flush()
 
+        if mode in ("pause-report", "pause-buffers"):
+            pause_probe(app, send, work / "game.log", read_position, trace=mode == "pause-buffers")
+            keys.stdin.close()
+            if keys.wait(timeout=3):
+                raise RuntimeError("Virtual keyboard exited unsuccessfully")
+            return
         if mode in timing_flags:
             measure(send, work / "game.log", hardware_gl=mode == "hardware-timing")
             keys.stdin.close()

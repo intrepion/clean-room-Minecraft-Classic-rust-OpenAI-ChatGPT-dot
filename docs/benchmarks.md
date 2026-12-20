@@ -125,6 +125,34 @@ Both the compositor and application backend configuration differ, so
 this is a comparison of two setups, not an isolated GPU speedup or
 a measurement of what reaches a physical display.
 
+## Linux desktop CPU and buffer activity while paused
+
+Build the normal desktop release with default features. These commands use
+a disposable Sway session, software GL, a 1280×720 virtual output, and test
+input and saves only:
+
+```sh
+cargo build --locked --release -p ochre-desktop
+./scripts/smoke-desktop-linux.sh --pause-report target/release/ochre-desktop
+./scripts/smoke-desktop-linux.sh --pause-buffers target/release/ochre-desktop
+```
+
+Both tests move for one second, press Esc, settle, and sample a five-second
+pause. Private F5 saves verify movement before and after that interval and
+no position change during it. The CPU report uses Linux process user and
+system ticks without tracing. Only the separate buffer test enables Wayland
+client logging and counts non-null buffer attachments, not displayed
+frames or simulation ticks. It requires attachments while moving and none
+during the quiet pause.
+
+On Omarchy ARM64, three default release runs registered zero process CPU
+ticks across each five-second pause (10 ms accounting resolution). A
+separate trace observed 60 buffer attachments while moving and zero while
+paused. These results exclude the compositor and are not GPU utilization
+or a wall-power estimate. There is no numeric CPU gate. The optional
+gamepad build was not measured: while focused and visible its backend can
+poll every 32 ms to support Start/Menu resume without redrawing.
+
 ### Optional desktop controller size
 
 Omarchy ARM64, Rust 1.100.1, release profile (thin LTO and stripped symbols).
