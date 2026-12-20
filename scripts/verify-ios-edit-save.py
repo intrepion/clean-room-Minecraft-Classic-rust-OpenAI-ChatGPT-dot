@@ -41,12 +41,16 @@ def build_test_runner(root, app, binary):
     return test_run, placeholder
 
 
-def save_location(phone):
+def data_container(phone):
     container = pathlib.Path(sim("get_app_container", phone, BUNDLE, "data",
                                  capture=True, timeout=90).stdout.strip())
     if f"/Devices/{phone}/data/Containers/Data/Application/" not in str(container):
         raise RuntimeError("Unexpected data path for the isolated simulator")
-    return container / SAVE_PATH
+    return container
+
+
+def save_location(phone):
+    return data_container(phone) / SAVE_PATH
 
 
 def describe_save(actual, expected):
@@ -137,6 +141,9 @@ def verify(app):
             print("Seeded the exact fixture; starting Break and Home", flush=True)
             run_phase(phone, test_run, root, "testBreakAndBackground")
             save = poll_save(phone, save, fixtures / "broken.save", before, "Break then Home")
+            if any((data_container(phone) / "tmp").glob("ochre-backup-*")):
+                raise RuntimeError("Canceled Files export left a private staging directory")
+            print("Canceled Files backups left no private staging directory", flush=True)
             # XCTest may terminate the target itself during teardown.
             sim("terminate", phone, BUNDLE, check=False)
 

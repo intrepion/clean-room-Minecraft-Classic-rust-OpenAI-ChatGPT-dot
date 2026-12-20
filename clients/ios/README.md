@@ -44,7 +44,7 @@ Tap **Backup** and choose a destination in Files to copy the current world
 as `ochre-reach.ocr`. This includes unsaved edits and does not replace the app's
 private save. A copy can be restored in the browser or desktop client. The iOS
 client does not import backups yet. Host conformance checks the exact staged
-bytes and cleanup; it does not exercise a Files provider.
+bytes and cleanup. The simulator lifecycle test opens, cancels, and reopens\nthe real Files picker; it does not complete a copy to a provider.
 Hosted CI builds the
 simulator bundle and checks that a fresh iPhone simulator shows both terrain
 and sky. No screenshot is uploaded or retained. Reproduce the test on a Mac
@@ -83,7 +83,7 @@ python3 scripts/verify-ios-edit-save.py /tmp/OchreReach.app
 ```
 
 The test creates a new iPhone simulator and doesn't use any existing device.
-It verifies the save after tapping Break and pressing Home, terminates the
+It cancels the Files picker twice, verifies the save after tapping Break and\npressing Home, checks temporary export cleanup, terminates the
 game, then relaunches and taps Place. It compares both full saved snapshots.
 The Xcode test project builds a placeholder only to generate the XCTest
 runner; the script tests the supplied game bundle, not the placeholder.
