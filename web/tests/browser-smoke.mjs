@@ -1,12 +1,10 @@
 // Against `npm run preview -- --port 4321` after building the game and site.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {readFile} from 'node:fs/promises';
 import {once} from 'node:events';
 import {setTimeout as wait} from 'node:timers/promises';
 import {captureScene,differences} from './visual-reference.mjs';
+import {launchChromium} from './chromium-launch.mjs';
 
 const pacing=process.argv.includes('--draw-pacing');
 const visual=process.argv.includes('--visual-reference');
@@ -15,12 +13,7 @@ if(Number(pacing)+Number(visual)+Number(printReference)>1) throw new Error('Sele
 const base=process.env.TEST_URL || 'http://127.0.0.1:4321/';
 if((pacing||visual||printReference) && !['http://127.0.0.1','http://localhost'].some(host=>new URL(base).origin.replace(/:[0-9]+$/,'')===host))
   throw new Error('Specialized browser checks require a loopback preview URL');
-const dir=await mkdtemp(join(tmpdir(),'ochre-browser-'));
-const browser=spawn(process.env.CHROMIUM || 'chromium',[
-  '--headless=new','--no-first-run','--no-default-browser-check',
-  '--disable-background-networking','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader',
-  '--remote-debugging-port=0',`--user-data-dir=${dir}`,'about:blank',
-],{stdio:'ignore'});
+const browser=await launchChromium();
 let socket;
 async function retry(fn,label){
   let error;
@@ -28,10 +21,9 @@ async function retry(fn,label){
   throw new Error(label,{cause:error});
 }
 try {
-  const port=(await retry(()=>readFile(join(dir,'DevToolsActivePort'),'utf8'),'Chromium failed to start')).split('\n')[0];
-  const pages=await (await fetch(`http://localhost:${port}/json/list`)).json();
+  const pages=await (await fetch(`http://127.0.0.1:${browser.port}/json/list`,{signal:AbortSignal.timeout(5000)})).json();
   socket=new WebSocket(pages.find(x=>x.type==='page').webSocketDebuggerUrl);
-  await once(socket,'open');
+  await once(socket,'open',{signal:AbortSignal.timeout(5000)});
   let next=0;
   const requests=new Map();
   const failures=[];
@@ -231,6 +223,5 @@ try {
   }
 } finally {
   socket?.close();
-  if(browser.exitCode===null){browser.kill();await once(browser,'exit');}
-  await rm(dir,{recursive:true,force:true,maxRetries:3});
+  await browser.close();
 }

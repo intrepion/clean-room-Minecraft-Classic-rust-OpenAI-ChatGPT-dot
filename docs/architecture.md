@@ -119,3 +119,15 @@ The application must present a wgpu surface matching the window at each
 size in order and exit cleanly, without creating a save. No keyboard,
 real desktop, or screenshots are used. This checks compositor resize and
 presentation via software GL, not visual clipping or a physical display.
+
+### Diagnosing Chromium startup
+
+The browser harness reports the process exit or missing DevTools endpoint,
+plus a bounded tail of Chromium's stderr. A failed startup may get one fresh
+temporary profile; a missing executable fails immediately. This is only
+a startup retry: boot, replay, rendering, storage and offline failures are
+still reported on their first attempt. No browser sandbox flags changed.
+
+```sh
+node --test web/tests/chromium-launch.test.mjs
+```
