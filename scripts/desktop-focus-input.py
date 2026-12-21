@@ -599,6 +599,19 @@ def main(mode, game, socket, work):
                 raise RuntimeError("Failed export touched the blocked destination or autosave")
             if any((archived / path.name).read_bytes() != edited for path in copies):
                 raise RuntimeError("Failed export changed the successful copies")
+            # Keep the same paused session and retry once the destination is usable.
+            blocker = backups.with_name("blocked-backups")
+            backups.rename(blocker)
+            send("7")
+            backup_label("BACKUP SAVED")
+            retry, = wait_for(lambda: list(backups.glob("*.ocr")) or None, "retried backup")
+            if retry.read_bytes() != edited or save.read_bytes() != aimed:
+                raise RuntimeError("Retry lost the unsaved edit or touched the autosave")
+            if blocker.read_bytes() != b"blocked destination":
+                raise RuntimeError("Retry changed the original blocking file")
+            retried = backups.with_name("retried-backups")
+            backups.rename(retried)
+            blocker.rename(backups)
             send("re")
             backup_label("F7 BACKUP")
             close_game(app)
@@ -615,7 +628,7 @@ def main(mode, game, socket, work):
                 raise RuntimeError("Read-only preview touched the normal save or backup destination")
             finish_keyboard()
             print("Desktop live backup: ready, saved, and failed labels rendered; preview has no backup action.")
-            print("Two backup files matched the unsaved edit; autosave was unchanged until normal close.")
+            print("Original backups and the same-session retry matched the unsaved edit; autosave was unchanged until normal close.")
             return
 
         if mode == "save-lifecycle":
