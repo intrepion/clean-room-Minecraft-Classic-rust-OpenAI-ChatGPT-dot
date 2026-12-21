@@ -25,7 +25,7 @@ if [[ ${1:-} == --preview-backup ]]; then
 elif [[ ${1:-} == --palette-layout ]]; then
   palette=1
   shift
-  for tool in python3 grim; do
+  for tool in python3 grim cc pkg-config; do
     command -v "$tool" >/dev/null || { echo "Palette layout check requires $tool." >&2; exit 2; }
   done
 elif [[ ${1:-} == --resize ]]; then
@@ -176,6 +176,8 @@ if [[ -n $focus || -n $input_timing || -n $pause_mode || -n $save_lifecycle ]]; 
   env "${game_env[@]}" OCHRE_DRM_RENDER_NODE="$render_node" OCHRE_TEST_TARGET_HUD="$target_hud" \
     python3 -I "$(dirname -- "$0")/desktop-focus-input.py" "$input_mode" "$game" "${sockets[0]}" "$work"
 elif [[ -n $palette ]]; then
+  read -ra keyboard_flags <<<"$(pkg-config --cflags --libs wayland-client xkbcommon)"
+  cc -std=c11 -Wall -Wextra -Werror "$(dirname -- "$0")/desktop-smoke-keyboard.c" -o "$work/keyboard" "${keyboard_flags[@]}"
   env "${game_env[@]}" "$game" >"$work/game.log" 2>&1 &
   game_pid=$!
   python3 -I "$(dirname -- "$0")/desktop-palette-layout.py" "${sockets[0]}" "$game_pid" "$work"
