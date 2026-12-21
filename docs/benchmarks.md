@@ -457,3 +457,43 @@ These are percentiles of **batch averages**, not individual query latency.
 The repeated fixtures warm the CPU caches and do not cover arbitrary terrain
 or estimate the cost of updating the HUD, crossing WASM/JNI, rendering, or
 presenting frames. No timing threshold is enforced.
+
+### Optional save server: warm loopback RPC latency
+
+Run the following from a fresh checkout with a writable scratch filesystem.
+It uses the normal, uninstrumented release server executable, a fresh test
+database and an OS-assigned IPv4 loopback port. No external service is used.
+On Linux, check the filesystem so a memory-backed result is not mislabeled:
+
+```sh
+scratch="$(mktemp -d "$PWD/save-bench.XXXXXX")"
+findmnt -n -o FSTYPE,TARGET -T "$scratch"
+for trial in 1 2 3 4 5; do
+  TMPDIR="$scratch" cargo test --locked --release -p ochre-server --test rpc \
+    local_save_rpc_latency -- --ignored --nocapture
+done
+rmdir "$scratch"
+```
+
+Each process warms up with 16 PUT/GET pairs, then measures 100 sequential
+pairs through the same ConnectRPC client. The two fixed-seed, 55,324-byte
+snapshots alternate in one slot, so every measured PUT is a replacement with
+different contents. The timer includes the RPC client, encoding, loopback,
+server queueing, validation and SQLite. Request construction and exact
+GET byte comparisons are outside the timed window. The report gives separate
+nearest-rank p50/p95 values for PUT and GET. The SQLite settings are not
+changed; the journal mode is read from the database after the server exits.
+
+These are sequential, warm, local end-to-end RPC times, not cold startup,
+raw SQL, concurrent throughput, remote latency, or gameplay timing.
+
+Baseline: December 20, 2026, Omarchy Linux ARM64 on Apple M1 Pro,
+Rust 1.100.1, server source at `1fb62d8`, scratch DB on the Btrfs home
+filesystem. All five fresh server processes reported `delete` journal mode
+after shutdown and returned every world byte exactly. Ranges below are
+across the five per-process reports, not pooled percentiles:
+
+| Operation | p50 range | p95 range |
+| --- | ---: | ---: |
+| Replace world (PUT) | 26.91–27.74 ms | 29.75–30.90 ms |
+| Read world (GET) | 0.137–0.144 ms | 0.181–0.378 ms |

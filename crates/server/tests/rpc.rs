@@ -172,3 +172,76 @@ async fn two_slots_survive_a_save_server_process_restart() {
         assert_eq!(actual.into_owned().snapshot, expected);
     }
 }
+
+fn latency_percentiles_ns(samples: &mut [u128]) -> (u128, u128) {
+    assert!(!samples.is_empty());
+    samples.sort_unstable();
+    let at = |percent: usize| samples[(samples.len() * percent).div_ceil(100) - 1];
+    (at(50), at(95))
+}
+
+#[test]
+fn latency_report_uses_nearest_ranks() {
+    assert_eq!(latency_percentiles_ns(&mut [32]), (32, 32));
+    let mut samples = std::array::from_fn::<_, 100, _>(|i| 100 - i as u128);
+    assert_eq!(latency_percentiles_ns(&mut samples), (50, 95));
+}
+
+#[tokio::test]
+#[ignore = "opt-in sequential loopback benchmark; run in release mode"]
+async fn local_save_rpc_latency() {
+    use std::time::Instant;
+
+    const WARMUP_PAIRS: usize = 16;
+    const PAIRS: usize = 100;
+    let database = TestDatabase::new();
+    let snapshots = [Game::new(42).save(), Game::new(87).save()];
+    assert!(snapshots.iter().all(|bytes| bytes.len() == 55_324));
+    assert_ne!(snapshots[0], snapshots[1]);
+    let mut puts = [0; PAIRS];
+    let mut gets = [0; PAIRS];
+    {
+        let (_server, config) = SaveProcess::start(&database.path());
+        // Reuse the same HTTP client/pool after warmup. Every timed PUT
+        // replaces a different valid world in an already populated slot.
+        let client = SavesServiceClient::new(HttpClient::plaintext(), config);
+        for i in 0..(WARMUP_PAIRS + PAIRS) {
+            let expected = &snapshots[i % snapshots.len()];
+            let put = PutRequest {
+                slot: "benchmark".into(),
+                snapshot: expected.clone(),
+                ..Default::default()
+            };
+            let start = Instant::now();
+            let written = client.put(put).await;
+            let put_ns = start.elapsed().as_nanos();
+            written.unwrap();
+
+            let get = GetRequest {
+                slot: "benchmark".into(),
+                ..Default::default()
+            };
+            let start = Instant::now();
+            let received = client.get(get).await;
+            let get_ns = start.elapsed().as_nanos();
+            assert_eq!(&received.unwrap().into_owned().snapshot, expected);
+            if i >= WARMUP_PAIRS {
+                puts[i - WARMUP_PAIRS] = put_ns;
+                gets[i - WARMUP_PAIRS] = get_ns;
+            }
+        }
+    }
+
+    let path = database.path();
+    let connection =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let journal: String = connection
+        .pragma_query_value(None, "journal_mode", |row| row.get(0))
+        .unwrap();
+    let (put50, put95) = latency_percentiles_ns(&mut puts);
+    let (get50, get95) = latency_percentiles_ns(&mut gets);
+    println!(
+        r#"{{"warmup_pairs":{WARMUP_PAIRS},"pairs":{PAIRS},"snapshot_bytes":55324,"journal_mode":"{journal}","put_p50_ns":{put50},"put_p95_ns":{put95},"get_p50_ns":{get50},"get_p95_ns":{get95}}}"#
+    );
+}
