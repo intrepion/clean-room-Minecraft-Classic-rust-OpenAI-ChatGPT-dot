@@ -68,7 +68,9 @@ so it can publish the complete file without overwriting a save.
 If a normal desktop **F5** save shows **Save failed**, the island is still
 open. Fix the save destination and press **F5** again to retry. If the
 backup folder is writable, you can also try exporting the open island before
-closing the game.
+closing the game. If saving fails when you close the window, the game
+stays paused. Close again to retry, use **F7** to export a backup, or press
+**F8** to discard unsaved changes and exit.
 
 While playing on desktop, pause with **Esc** and press **F7** to export the
 current island, including unsaved edits. Look for **Backup saved** in the pause

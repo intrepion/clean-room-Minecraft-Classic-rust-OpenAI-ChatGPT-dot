@@ -307,6 +307,14 @@ enum BackupStatus {
     Failed = 3,
 }
 
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SaveWarning {
+    None,
+    Manual,
+    Close,
+}
+
 struct App {
     game: Game,
     window: Option<Arc<Window>>,
@@ -334,7 +342,7 @@ struct App {
     input_timing: Option<input_timing::Probe>,
     backup_preview: bool,
     backup_status: BackupStatus,
-    save_failed: bool,
+    save_warning: SaveWarning,
     frames: u32,
     smoke_deadline: Instant,
     error: Option<String>,
@@ -461,9 +469,15 @@ impl App {
             KeyCode::Escape => self.pause(),
             KeyCode::Enter if self.paused => self.resume(),
             KeyCode::F5 => {
-                let failed = !self.persist();
-                self.dirty |= failed != self.save_failed;
-                self.save_failed = failed;
+                let warning = if self.persist() {
+                    SaveWarning::None
+                } else if self.save_warning == SaveWarning::Close {
+                    SaveWarning::Close
+                } else {
+                    SaveWarning::Manual
+                };
+                self.dirty |= warning != self.save_warning;
+                self.save_warning = warning;
             }
             KeyCode::F6 if self.paused => {
                 self.mouse_speed = self.mouse_speed.next();
@@ -613,10 +627,13 @@ impl ApplicationHandler for App {
         };
         match event {
             WindowEvent::CloseRequested => {
-                if !self.smoke {
-                    self.persist();
+                if self.smoke || self.persist() {
+                    e.exit();
+                } else {
+                    self.pause();
+                    self.save_warning = SaveWarning::Close;
+                    self.dirty = true;
                 }
-                e.exit();
             }
             WindowEvent::Focused(active) => self.focus(active),
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
@@ -635,7 +652,18 @@ impl ApplicationHandler for App {
                 let PhysicalKey::Code(key) = event.physical_key else {
                     return;
                 };
-                if !is_synthetic || event.state == ElementState::Released {
+                if !is_synthetic
+                    && key == KeyCode::F8
+                    && event.state == ElementState::Pressed
+                    && !event.repeat
+                    && self.focused
+                    && !self.occluded
+                    && self.paused
+                    && self.modifiers.is_empty()
+                    && self.save_warning == SaveWarning::Close
+                {
+                    e.exit();
+                } else if !is_synthetic || event.state == ElementState::Released {
                     self.key(key, event.state, event.repeat);
                 }
             }
@@ -679,7 +707,7 @@ impl ApplicationHandler for App {
                         mouse_speed: self.mouse_speed as u8,
                         backup_status: self.path.as_ref().map_or(0, |_| self.backup_status as u8),
                     });
-                    match g.draw(&w, &self.game, self.selected, pause, self.save_failed) {
+                    match g.draw(&w, &self.game, self.selected, pause, self.save_warning) {
                         Ok(Some(surface)) => {
                             self.frames += 1;
                             #[cfg(feature = "input-timing")]
@@ -911,7 +939,7 @@ fn new_app(game: Game, path: Option<PathBuf>, smoke: bool) -> App {
         input_timing: None,
         backup_preview: false,
         backup_status: BackupStatus::Ready,
-        save_failed: false,
+        save_warning: SaveWarning::None,
         frames: 0,
         smoke_deadline: now + Duration::from_secs(10),
         error: None,

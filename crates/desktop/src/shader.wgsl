@@ -54,11 +54,13 @@ struct HudVertex {
     let quad = array<vec2f,6>(vec2f(-.5,-.5),vec2f(.5,-.5),vec2f(.5,.5),
         vec2f(-.5,-.5),vec2f(.5,.5),vec2f(-.5,.5));
     if i == 13u {
-        let panel = quad[v] * vec2f(152, 24);
+        let close_failed = cam.hud.w >= 4.0;
+        let extra = select(0.0, 14.0, close_failed);
+        let panel = quad[v] * vec2f(152, 24.0 + extra) - vec2f(0, extra/2.0);
         let scale = min(1.0, min(cam.hud.x / 168.0, cam.hud.y / 84.0));
         let top = vec2f(0, cam.hud.y/2.0 - 29.0*scale);
         return HudVertex(vec4f((top + panel*scale)*2.0/cam.hud.xy,0,1),
-            vec4f(0.04, 0.07, 0.07, 0.97), panel, 2u);
+            vec4f(0.04, 0.07, 0.07, 0.97), panel, select(2u,1u,close_failed));
     }
     if i == 12u {
         if cam.heading.w > 0.5 {
@@ -70,7 +72,7 @@ struct HudVertex {
         let extra = select(0.0, 20.0, cam.eye.w >= 3.0);
         let panel = quad[v] * vec2f(288, 110.0 + extra) - vec2f(0, extra/2.0);
         let ratio = min(1.0, min(cam.hud.x / 306.0, cam.hud.y / (130.0 + 2.0*extra)));
-        let kind = 4u + 2u * u32(cam.eye.w) + select(0u, 1u, cam.hud.w > 0.5);
+        let kind = 4u + 2u * u32(cam.eye.w) + u32(cam.hud.w) % 2u;
         return HudVertex(vec4f(panel * ratio * 2.0 / cam.hud.xy, 0, 1), vec4f(0.04, 0.07, 0.07, 0.97), panel, kind);
     }
     return HudVertex(vec4f((center+quad[v]*size)*2.0/cam.hud.xy,0,1),color,vec2f(0),0u);
@@ -78,18 +80,27 @@ struct HudVertex {
 // Original 5x5 lettering, packed top-left to bottom-right.
 fn letter(pixel: vec2i, glyph: u32) -> bool {
     if any(pixel < vec2i(0)) || any(pixel >= vec2i(5)) { return false; }
-    let masks = array<u32,25>(0x0000000u, 0x0e8fe31u, 0x1e8c63eu, 0x1f87a1fu, 0x108421fu, 0x11cd671u, 0x0e8c62eu, 0x1e8fa10u, 0x1e8fa51u, 0x0f8383eu, 0x1f21084u, 0x118c62eu, 0x1151084u, 0x1f87a10u, 0x0c87a2eu, 0x11dd631u, 0x11cd671u, 0x0e8c62eu, 0x108421fu, 0x118d771u, 0x1e8fa3eu, 0xf8420fu, 0x12a6292u, 0x118c544u, 0x1f08884u);
+    let masks = array<u32,26>(0x0000000u, 0x0e8fe31u, 0x1e8c63eu, 0x1f87a1fu, 0x108421fu, 0x11cd671u, 0x0e8c62eu, 0x1e8fa10u, 0x1e8fa51u, 0x0f8383eu, 0x1f21084u, 0x118c62eu, 0x1151084u, 0x1f87a10u, 0x0c87a2eu, 0x11dd631u, 0x11cd671u, 0x0e8c62eu, 0x108421fu, 0x118d771u, 0x1e8fa3eu, 0xf8420fu, 0x12a6292u, 0x118c544u, 0x1f08884u, 0x0e8ba2eu);
     return ((masks[glyph] >> (24u-u32(pixel.x+5*pixel.y))) & 1u) != 0u;
 }
 
 @fragment fn hud_fs(h:HudVertex) -> @location(0) vec4f {
     if h.kind == 0u { return h.color; }
-    if h.kind == 2u {
+    if h.kind == 1u || h.kind == 2u {
         let row = vec2i(floor((vec2f(h.panel.x, -h.panel.y)+vec2f(66,5))/2.0));
         if row.x >= 0 && row.x < 66 {
             let label = array<u32,11>(9u,1u,23u,3u,0u,13u,1u,12u,18u,3u,2u);
             if letter(vec2i(row.x%6,row.y),label[u32(row.x/6)]) {
                 return vec4f(1,0.70,0.52,1);
+            }
+        }
+        if h.kind == 1u {
+            let hint = row - vec2i(0,7);
+            if hint.x >= 0 && hint.x < 66 {
+                let label = array<u32,11>(13u,25u,0u,2u,12u,9u,21u,1u,8u,2u,0u);
+                if letter(vec2i(hint.x%6,hint.y),label[u32(hint.x/6)]) {
+                    return vec4f(0.93,0.91,0.81,1);
+                }
             }
         }
         return h.color;

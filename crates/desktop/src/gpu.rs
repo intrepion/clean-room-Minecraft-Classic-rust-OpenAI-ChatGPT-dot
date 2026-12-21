@@ -204,7 +204,7 @@ impl Gpu {
         game: &Game,
         selected: usize,
         pause: Option<PauseHud>,
-        save_failed: bool,
+        save_warning: crate::SaveWarning,
     ) -> Result<Option<(u32, u32)>, g::CreateSurfaceError> {
         let frame = match self.surface.get_current_texture() {
             g::CurrentSurfaceTexture::Success(f) | g::CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -252,7 +252,9 @@ impl Gpu {
             self.config.width as f32,
             self.config.height as f32,
             selected as f32,
-            f32::from(u8::from(pause.is_some_and(|hud| hud.controller_ready))),
+            f32::from(
+                u8::from(pause.is_some_and(|hud| hud.controller_ready)) + 2 * save_warning as u8,
+            ),
         ];
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&u));
@@ -298,7 +300,7 @@ impl Gpu {
                     12
                 },
             );
-            if save_failed {
+            if save_warning != crate::SaveWarning::None {
                 pass.draw(0..6, 13..14);
             }
         }
