@@ -103,3 +103,26 @@ Dec 20 PST), the extra run added eight lines beyond the tests plus first
 frame: seven in `main.rs` and one in `gpu.rs`. The total was
 1,230/1,386 (88.74%). This verifies software-GL presentation at both
 sizes, not visual clipping, physical display behavior, or branch coverage.
+
+## Optional desktop interactive coverage
+
+With the resize prerequisites, `foot`, and the existing Wayland virtual
+keyboard build prerequisites:
+
+```sh
+RUSTUP_TOOLCHAIN=1.100.1 python3 -B scripts/report-rust-adapter-coverage.py --desktop-input
+```
+
+The command reports the same startup and resize numbers, followed by the
+increment from the private focus, keyboard building, and reopen probe.
+It requires both behavioral finish markers and one raw profile for each
+of the three successfully closed game processes. Missing, extra, or
+mismatched profiles fail the report rather than counting partial evidence.
+
+On Omarchy ARM64 (source `2c8557a` plus this report tooling, Rust 1.100.1,
+Dec 20 PST), interactive runs added 61 Rust lines: 59 in `main.rs` and
+two in `gpu.rs`. Tests plus launch, resize, and input hit 1,291/1,386
+lines (93.15%), versus 1,230/1,386 without the input workload. This uses
+software GL and virtual input with disposable saves. It does not count
+shader or branch coverage, physical controls, or controller-driver
+coverage, and is not a benchmark or CI threshold.
