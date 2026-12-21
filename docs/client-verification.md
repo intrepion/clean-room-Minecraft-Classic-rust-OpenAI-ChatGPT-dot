@@ -17,6 +17,13 @@ not asserted for every later build.
 
 The optional [localhost save service](https://github.com/intrepion/clean-room-Minecraft-Classic-rust-OpenAI-ChatGPT-dot/pull/42) has a real SQLite and ConnectRPC snapshot round trip. Its localhost restart test verifies that two saves survive stopping and relaunching the executable, and that updating one slot leaves the other unchanged. The game clients neither require the server nor sync to it.
 
+A local save that already entered the blocking store operation can still
+finish if the caller stops waiting. The adapter test drops the waiting
+future, confirms the store stays busy until the operation completes, and
+then reads the committed bytes back. This is not a transport-disconnect
+or crash test. A caller that times out should read the slot once the store
+is available before assuming the write failed.
+
 The [public browser build](https://intrepion.github.io/clean-room-Minecraft-Classic-rust-OpenAI-ChatGPT-dot/) is separate from native build evidence. The [Pages workflow for the reviewed commit](https://github.com/intrepion/clean-room-Minecraft-Classic-rust-OpenAI-ChatGPT-dot/actions/runs/50725068179) succeeded.
 
 To reproduce the Linux lifecycle check with Sway and the Wayland input helper dependencies, build the default release binary and run:
