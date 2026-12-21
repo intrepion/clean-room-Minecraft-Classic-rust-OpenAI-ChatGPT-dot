@@ -744,8 +744,42 @@ def main(mode, game, socket, work):
             if save.read_bytes() != edited:
                 raise RuntimeError("Reopened desktop did not load the exact edited world")
             close_game(app)
-            finish_keyboard()
             print("desktop save lifecycle: player position and one broken block survived normal close/reopen")
+
+            app, _ = open_game(env={**game_env, "XDG_DATA_HOME": str(baseline_data)})
+            save = baseline_save
+            ground = struct.unpack_from("<iii", default, 4)
+            stat = save.stat()
+            position = (stat.st_ino, stat.st_mtime_ns)
+
+            def saved_jump_pose():
+                send("s")
+                read_position("fresh F5 jump snapshot")
+                return struct.unpack_from("<iii", save.read_bytes(), 4)
+
+            def jump_and_land():
+                def above_ground():
+                    pose = saved_jump_pose()
+                    return pose if pose[1] > ground[1] else None
+
+                send("h")
+                x, _, z = wait_for(above_ground, "lift from a fresh Space press")
+                if (x, z) != (ground[0], ground[2]):
+                    raise RuntimeError("Stationary desktop jump moved horizontally")
+                wait_for(lambda: saved_jump_pose() == ground or None, "landing at the starting pose")
+
+            send("r")
+            jump_and_land()
+            until = time.monotonic() + 0.65
+            while time.monotonic() < until:
+                if saved_jump_pose() != ground:
+                    raise RuntimeError("Holding Space triggered another desktop jump")
+            send("H")
+            jump_and_land()
+            send("H")
+            close_game(app)
+            finish_keyboard()
+            print("Desktop Space jump passed: lift, exact landing, no held-key repeat, and a fresh jump.")
             return
 
         if mode in ("pause-buffers", "hardware-gl-frame-pacing"):
