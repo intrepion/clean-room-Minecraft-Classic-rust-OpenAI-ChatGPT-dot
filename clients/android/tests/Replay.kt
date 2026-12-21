@@ -1,6 +1,8 @@
 package com.intrepion.ochrereach
 
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -200,7 +202,42 @@ private fun checkLocalStorage() {
     }
 }
 
+private fun checkPortableBackup() {
+    val dir = Files.createTempDirectory("ochre-backup-test")
+    val save = dir.resolve("island.save")
+    try {
+        IslandStorage.open(save, 20261219).use { storage ->
+            storage.island.look(0, 60)
+            check(storage.save())
+            val autosave = Files.readAllBytes(save)
+            check(storage.island.edit(IslandSession.Edit.BREAK))
+            val snapshot = storage.island.snapshot()
+            check(!snapshot.contentEquals(autosave))
+            // A later edit must not change what the picker exports.
+            check(storage.island.edit(IslandSession.Edit.OCHRE))
+            check(!snapshot.contentEquals(storage.island.snapshot()))
+            val output = ByteArrayOutputStream()
+            writeIslandBackup(snapshot) { output }
+            val exported = output.toByteArray()
+            check(exported.contentEquals(snapshot))
+            IslandSession.restore(exported).use { check(it.snapshot().contentEquals(snapshot)) }
+            check(runCatching { writeIslandBackup(snapshot) { null } }.exceptionOrNull() is IOException)
+            var closed = false
+            val failing = object : OutputStream() {
+                override fun write(byte: Int) { throw IOException("write failed") }
+                override fun close() { closed = true }
+            }
+            check(runCatching { writeIslandBackup(snapshot) { failing } }.exceptionOrNull() is IOException)
+            check(closed && Files.readAllBytes(save).contentEquals(autosave))
+        }
+    } finally {
+        Files.deleteIfExists(save)
+        Files.delete(dir)
+    }
+}
+
 fun main() {
+    checkPortableBackup()
     checkLocalStorage()
     checkJumpAndEdits()
     checkTouchNavigation()
