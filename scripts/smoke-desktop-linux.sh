@@ -4,6 +4,7 @@ set -euo pipefail
 report_count=
 render_node=
 resize=
+palette=
 focus=
 target_hud=
 input_timing=
@@ -21,6 +22,12 @@ if [[ ${1:-} == --preview-backup ]]; then
   [[ $# == 3 && -f $2 ]] || { echo "Use --preview-backup FILE before the executable." >&2; exit 2; }
   backup=$(realpath -- "$2")
   shift 2
+elif [[ ${1:-} == --palette-layout ]]; then
+  palette=1
+  shift
+  for tool in python3 grim; do
+    command -v "$tool" >/dev/null || { echo "Palette layout check requires $tool." >&2; exit 2; }
+  done
 elif [[ ${1:-} == --resize ]]; then
   resize=1
   shift
@@ -86,7 +93,7 @@ elif [[ ${1:-} == --report || ${1:-} == --hardware-gl-report ]]; then
   command -v python3 >/dev/null || { echo "Report mode requires Python 3" >&2; exit 2; }
 fi
 if [[ $# != 1 || ! -x $1 || -d $1 ]]; then
-  echo "Usage: $0 [--report launches | --hardware-gl-report NODE launches | --resize | --focus-input | --target-hud | --mouse-sensitivity | --live-backup | --save-lifecycle | --pause-report | --pause-buffers | --pause-gpu NODE | --hardware-gl-frame-pacing NODE | --hardware-gl-walk-report NODE | --hardware-gl-edit-report NODE | --input-timing | --hardware-gl-input-timing NODE | --preview-backup FILE] path/to/release/ochre-desktop" >&2
+  echo "Usage: $0 [--report launches | --hardware-gl-report NODE launches | --resize | --palette-layout | --focus-input | --target-hud | --mouse-sensitivity | --live-backup | --save-lifecycle | --pause-report | --pause-buffers | --pause-gpu NODE | --hardware-gl-frame-pacing NODE | --hardware-gl-walk-report NODE | --hardware-gl-edit-report NODE | --input-timing | --hardware-gl-input-timing NODE | --preview-backup FILE] path/to/release/ochre-desktop" >&2
   exit 2
 fi
 game=$(realpath -- "$1")
@@ -128,7 +135,7 @@ export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/config"
 export XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache"
 mkdir -m 700 -- "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
 printf '%s\n' 'xwayland disable' 'output HEADLESS-1 mode 1280x720' >"$work/sway.conf"
-if [[ -n $resize ]]; then
+if [[ -n $resize || -n $palette ]]; then
   printf '%s\n' 'default_border none' 'default_floating_border none' 'for_window [title="^Ochre Reach [|]"] floating enable' >>"$work/sway.conf"
 fi
 compositor_env=(WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1)
@@ -168,6 +175,10 @@ if [[ -n $focus || -n $input_timing || -n $pause_mode || -n $save_lifecycle ]]; 
   [[ -z $save_lifecycle ]] || input_mode=save-lifecycle
   env "${game_env[@]}" OCHRE_DRM_RENDER_NODE="$render_node" OCHRE_TEST_TARGET_HUD="$target_hud" \
     python3 -I "$(dirname -- "$0")/desktop-focus-input.py" "$input_mode" "$game" "${sockets[0]}" "$work"
+elif [[ -n $palette ]]; then
+  env "${game_env[@]}" "$game" >"$work/game.log" 2>&1 &
+  game_pid=$!
+  python3 -I "$(dirname -- "$0")/desktop-palette-layout.py" "${sockets[0]}" "$game_pid" "$work"
 elif [[ -n $resize ]]; then
   WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 "$game" --smoke-resize >"$work/game.log" 2>&1 &
   game_pid=$!
@@ -218,6 +229,6 @@ if [[ -n $report_count ]]; then
   report_args=()
   [[ -z $render_node ]] || report_args=(--hardware-gl)
   env "${game_env[@]}" python3 -I "$(dirname -- "$0")/desktop-launch-report.py" "$game" "$report_count" "${report_args[@]}"
-elif [[ -z $resize && -z $focus && -z $input_timing && -z $pause_mode && -z $save_lifecycle ]]; then
+elif [[ -z $resize && -z $palette && -z $focus && -z $input_timing && -z $pause_mode && -z $save_lifecycle ]]; then
   echo "desktop smoke: presented one frame"
 fi

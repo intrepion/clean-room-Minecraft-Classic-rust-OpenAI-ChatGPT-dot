@@ -160,3 +160,12 @@ still reported on their first attempt. No browser sandbox flags changed.
 ```sh
 node --test web/tests/chromium-launch.test.mjs
 ```
+
+For a narrower HUD layout check, run the same binary with
+`./scripts/smoke-desktop-linux.sh --palette-layout target/release/ochre-desktop`
+(requires Python 3 and `grim`). It verifies all five opaque swatch colors in
+a one-pixel-high crop of the exact test window at 640×400 and 180×160.
+The material row retains its normal scale at 222 framebuffer pixels or
+wider and shrinks below that width. Crops are read into memory from a
+private compositor, never saved. This is a targeted visual check, not a
+whole-window or high-DPI comparison.
