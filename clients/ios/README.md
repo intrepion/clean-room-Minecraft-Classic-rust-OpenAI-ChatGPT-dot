@@ -46,9 +46,13 @@ the background. An unreadable or invalid existing world is never overwritten.
 
 Tap **Backup** and choose a destination in Files to copy the current world
 as `ochre-reach.ocr`. This includes unsaved edits and does not replace the app's
-private save. A copy can be restored in the browser or desktop client. The iOS
-client does not import backups yet. Host conformance checks the exact staged
-bytes and cleanup; it does not exercise a Files provider.
+private save. A copy can be restored in the browser or desktop client.
+On iOS, tap **Restore**, pick a portable backup in Files, and confirm
+**Replace island** after the game validates it. To keep your current island
+(including unsaved edits), cancel and use **Backup** first. An unreadable
+existing save is protected from replacement. Host conformance verifies the
+staged bytes, validation, and atomic save replacement; it does not exercise
+a Files provider.
 Hosted CI builds the
 simulator bundle and checks that a fresh iPhone simulator shows both terrain
 and sky. No screenshot is uploaded or retained. Reproduce the test on a Mac
