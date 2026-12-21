@@ -332,6 +332,7 @@ try {
     const hidden=()=>evaluate('document.hidden');
     const touch=(type,touchPoints=[])=>send('Input.dispatchTouchEvent',{type,touchPoints});
     const forward=()=>centerOf('[data-key="KeyW"]');
+    const right=(type)=>send('Input.dispatchKeyEvent',{type,code:'KeyD',key:'d',windowsVirtualKeyCode:68});
     assert.equal(await evaluate("matchMedia('(pointer: coarse)').matches"),true);
     assert.equal(await hidden(),false);
     await tap('#enter');
@@ -339,6 +340,10 @@ try {
     const spawn=await position();
     await touch('touchStart',[await forward()]);
     await retry(async()=>moved(await position(),spawn),'Holding the touch arrow did not move');
+    const walking=await position();
+    await right('keyDown');
+    await retry(async()=>{const next=await position();return next[0]!==walking[0]&&next[1]!==walking[1];},
+      'Touch Forward and keyboard D did not move diagonally together');
     const {targetId}=await send('Target.createTarget',{url:'about:blank',background:false});
     await send('Target.activateTarget',{targetId});
     await retry(hidden,'Switching tabs did not hide the game');
@@ -349,17 +354,22 @@ try {
     await retry(async()=>!(await hidden()),'Game did not become visible again');
     assert.equal(await playing(),false,'Touch game resumed without the player');
     assert.deepEqual(await position(),paused,'Position changed on returning to the paused game');
-    // A stale touch should not drive simulation, even before its release arrives.
+    // Neither stale input should drive simulation before its release arrives.
     await evaluate("document.querySelector('#enter').click()");
     await retry(playing,'Game did not resume');
     await wait(250);
     assert.deepEqual(await position(),paused,'Held movement leaked into resumed play');
+    await right('keyUp');
     await touch('touchEnd');
+    await right('keyDown');
+    await retry(async()=>moved(await position(),paused),'Fresh keyboard movement did not work after resuming');
+    await right('keyUp');
+    const afterKey=await position();
     await touch('touchStart',[await forward()]);
-    await retry(async()=>moved(await position(),paused),'Fresh touch did not move after resuming');
+    await retry(async()=>moved(await position(),afterKey),'Fresh touch did not move after resuming');
     await touch('touchEnd');
     assert.deepEqual(failures,[]);
-    console.log('Touch background check passed: switching tabs paused play, cleared held movement, and accepted fresh touch after resume.');
+    console.log('Touch background check passed: switching tabs paused play, cleared held movement, and accepted fresh touch after resume. Mixed touch and keyboard held inputs also cleared, and both worked after fresh presses.');
   }else if(desktop){
     const locked=()=>evaluate("document.pointerLockElement===document.querySelector('canvas')");
     const key=(type,code)=>send('Input.dispatchKeyEvent',{type,code,key:code.at(-1).toLowerCase()});
