@@ -76,6 +76,95 @@ impl Drop for TestDatabase {
     }
 }
 
+#[tokio::test]
+async fn local_storage_failures_preserve_the_previous_save_and_allow_retry() {
+    let database = TestDatabase::new();
+    let mut store = SaveStore::open(database.path()).unwrap();
+    let old = Game::new(42).save();
+    let new = Game::new(87).save();
+    assert_ne!(old, new);
+    store.put("valid", &old).unwrap();
+
+    // Simulate stale/corrupt data and a disk-layer write failure entirely in
+    // the disposable test database, not through a client request.
+    let fixture = rusqlite::Connection::open(database.path()).unwrap();
+    fixture
+        .execute_batch(
+            "PRAGMA ignore_check_constraints = ON;
+             INSERT INTO island_saves(slot, snapshot) VALUES ('short', x'00');
+             PRAGMA ignore_check_constraints = OFF;
+             CREATE TRIGGER fail_save BEFORE UPDATE ON island_saves
+             WHEN NEW.slot = 'valid'
+             BEGIN SELECT RAISE(ABORT, 'fixture: write blocked'); END;",
+        )
+        .unwrap();
+    let mut corrupt = old.clone();
+    corrupt[0] = 0;
+    fixture
+        .execute(
+            "INSERT INTO island_saves(slot, snapshot) VALUES ('corrupt', ?1)",
+            [&corrupt],
+        )
+        .unwrap();
+
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let config = ClientConfig::new(
+        format!("http://{}", listener.local_addr().unwrap())
+            .parse()
+            .unwrap(),
+    )
+    .with_default_timeout(Duration::from_secs(5));
+    let app = ochre_server::rpc::router(store);
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = SavesServiceClient::new(HttpClient::plaintext(), config);
+    let get = |slot: &str| GetRequest {
+        slot: slot.into(),
+        ..Default::default()
+    };
+    let put = || PutRequest {
+        slot: "valid".into(),
+        snapshot: new.clone(),
+        ..Default::default()
+    };
+    let internal = |error: connectrpc::ConnectError| {
+        assert_eq!(error.code, ErrorCode::Internal);
+        assert_eq!(error.message.as_deref(), Some("save store unavailable"));
+    };
+
+    for slot in ["short", "corrupt"] {
+        internal(client.get(get(slot)).await.unwrap_err());
+    }
+    assert_eq!(
+        client.get(get("invalid slot")).await.unwrap_err().code,
+        ErrorCode::InvalidArgument
+    );
+    internal(client.put(put()).await.unwrap_err());
+    assert_eq!(
+        client
+            .get(get("valid"))
+            .await
+            .unwrap()
+            .into_owned()
+            .snapshot,
+        old
+    );
+    fixture.execute_batch("DROP TRIGGER fail_save").unwrap();
+    client.put(put()).await.unwrap();
+    assert_eq!(
+        client
+            .get(get("valid"))
+            .await
+            .unwrap()
+            .into_owned()
+            .snapshot,
+        new
+    );
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+}
+
 struct SaveProcess(std::process::Child);
 
 impl SaveProcess {

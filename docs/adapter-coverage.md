@@ -126,3 +126,14 @@ lines (93.15%), versus 1,230/1,386 without the input workload. This uses
 software GL and virtual input with disposable saves. It does not count
 shader or branch coverage, physical controls, or controller-driver
 coverage, and is not a benchmark or CI threshold.
+
+## Optional save-server storage error coverage
+
+On Omarchy ARM64 (source `1c27df7` plus the storage-failure fixture, Rust
+1.100.1, Dec 20 PST), the default native report reached 135/168 authored
+save-server lines (80.36%), up from 121/168. The loopback RPC test rejects
+two kinds of damaged stored snapshots and a failed write, verifies the
+previous valid save byte-for-byte, then retries successfully after the
+fixture removes the failure. The SQLite fixture uses only a disposable
+database; it does not simulate physical storage failure or measure
+server performance. Branches and CI thresholds are unchanged.
