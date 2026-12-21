@@ -245,6 +245,43 @@ mod tests {
     }
 
     #[test]
+    fn every_palette_value_places_the_named_material_and_updates_the_mobile_mesh() {
+        for (value, material) in [
+            (1, Block::Ochre),
+            (2, Block::Clay),
+            (3, Block::Chalk),
+            (4, Block::Timber),
+            (5, Block::Teal),
+        ] {
+            // Each handle is owned by this iteration. Copy borrowed vertices
+            // before the next bridge call can rebuild the buffer.
+            unsafe {
+                let handle = ochre_game_create(87);
+                let mut direct = Game::new(87);
+                let mut bytes = vec![0; ochre_game_save_size()];
+                ochre_game_look(handle, 0, 500);
+                direct.look(0, 500);
+                assert!(ochre_game_edit(handle, 0));
+                assert!(direct.edit(Edit::Break));
+                let before = ochre_game_mesh(handle);
+                let before = slice::from_raw_parts(before.data, before.len).to_vec();
+
+                assert!(ochre_game_edit(handle, value), "palette value {value}");
+                assert!(direct.edit(Edit::Place(material)));
+                assert!(ochre_game_save(handle, bytes.as_mut_ptr(), bytes.len()));
+                assert_eq!(bytes, direct.save(), "palette value {value}");
+                let after = ochre_game_mesh(handle);
+                let actual = slice::from_raw_parts(after.data, after.len);
+                let mut expected = vec![];
+                direct.mesh(&mut expected);
+                assert_ne!(before, expected, "placement must change rendered geometry");
+                assert_eq!(actual, expected, "palette value {value}");
+                ochre_game_destroy(handle);
+            }
+        }
+    }
+
+    #[test]
     fn null_handles_are_safe_no_ops() {
         unsafe {
             let nil = ptr::null_mut();
