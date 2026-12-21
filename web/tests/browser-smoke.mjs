@@ -166,6 +166,29 @@ try {
     await retry(playing,'Tapping the menu button did not resume touch play');
   }
   const moved=(a,b)=>a[0]!==b[0] || a[1]!==b[1];
+  async function checkJump(label,press,release,repeat){
+    const pose=()=>savedPose([4,8,12]);
+    const ground=await pose();
+    async function hop(){
+      await press();
+      const above=await retry(async()=>{
+        const sample=await pose();
+        return sample[1]>ground[1]&&sample;
+      },`${label} did not jump`);
+      assert.deepEqual([above[0],above[2]],[ground[0],ground[2]],`${label} moved sideways during a stationary jump`);
+      await retry(async()=>(await pose())[1]===ground[1],`${label} did not land at its starting height`);
+    }
+    await hop();
+    if(repeat)await repeat();
+    for(let i=0;i<4;i++){
+      await wait(45);
+      assert.deepEqual(await pose(),ground,`${label} jumped again without a fresh press`);
+    }
+    await release();
+    await hop();
+    await release();
+    console.log(`Browser ${label} jump passed: lift, landing, no automatic second jump, and a fresh jump.`);
+  }
   if(restoreDraw){
     downloads=await mkdtemp(join(tmpdir(),'ochre-restore-draw-'));
     const report=await benchmarkRestoreDraw({send,evaluate,tap,retry,fixtureDir:downloads});
@@ -191,6 +214,8 @@ try {
     await pauseAndResumeTouch();
     await assertFits('.touch button, .header-actions button, #palette button');
     const touch=(type,touchPoints=[])=>send('Input.dispatchTouchEvent',{type,touchPoints});
+    const jumpPoint={...await centerOf('[data-key="Space"]'),id:8};
+    await checkJump('touch button',()=>touch('touchStart',[jumpPoint]),()=>touch('touchEnd'));
     const forward={...await centerOf('[data-key="KeyW"]'),id:1};
     const look=await evaluate(`(() => {
       const canvas=document.querySelector('#game canvas');
@@ -411,6 +436,8 @@ try {
     await menuKey('Enter',13);
     await retry(async()=>await locked() && await playing(),'Keyboard Enter did not start play');
     console.log('Browser keyboard entry passed: Tab and Enter started play and captured the pointer without a click.');
+    const space=(type,autoRepeat=false)=>send('Input.dispatchKeyEvent',{type,code:'Space',key:' ',windowsVirtualKeyCode:32,autoRepeat});
+    await checkJump('Space key',()=>space('keyDown'),()=>space('keyUp'),()=>space('keyDown',true));
     await key('keyDown','KeyW');
     await retry(async()=>moved(await position(),spawn),'W did not move the player under real pointer lock');
     await key('keyUp','KeyW');
