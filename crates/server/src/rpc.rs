@@ -105,3 +105,7 @@ pub fn router(store: SaveStore) -> axum::Router {
         .with_route_limits("ochre.save.v1.SavesService/Get", limits());
     axum::Router::new().fallback_service(connect.into_axum_service())
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/rpc_busy.rs"]
+mod tests;

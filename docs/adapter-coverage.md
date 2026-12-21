@@ -156,3 +156,10 @@ instrumented lines in `main.rs`. The ordinary server report stayed at
 135/168. Don't add these two counts together. Successful startup and
 serving are exercised by the separate restart integration test; its
 server processes are stopped externally and are not counted here.
+
+The save adapter's separate contention test holds an active write at a
+synchronization point, checks the second write receives the retryable
+busy error without changing its slot, then retries after the first
+write completes. On Omarchy ARM64 (source `3cf7e11` plus the test, Rust
+1.100.1, Dec 20 PST), this reached one additional authored server line:
+136/168 (80.95%). The test is not a network load benchmark.
