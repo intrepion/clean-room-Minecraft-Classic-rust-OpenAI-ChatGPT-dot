@@ -268,6 +268,33 @@ try {
       'Game did not reopen with the touch preference');
     assert.equal(await evaluate("document.querySelector('#mouse-sensitivity').value"),'2');
     console.log('Browser touch sensitivity passed: matching drags turned half, normal and double speed, and Fast survived reload.');
+    await tap('#enter');
+    await retry(playing,'Touch play did not resume for the two-finger aim check');
+    const firstAim={x:110,y:210,id:4}, otherAim={x:220,y:260,id:5};
+    const firstMoved={...firstAim,x:142}, otherMoved={...otherAim,x:252};
+    assert.equal(await evaluate(`[110,220].every((x,i)=>
+      document.elementFromPoint(x,[210,260][i])===document.querySelector('canvas'))`),true);
+    const [beforeExtra]=await savedPose([20]);
+    await touch('touchStart',[firstAim]);
+    await touch('touchStart',[firstAim,otherAim]);
+    await touch('touchMove',[firstAim,otherMoved]);
+    await wait(120);
+    assert.equal((await savedPose([20]))[0],beforeExtra,'An extra canvas finger stole the camera');
+    await touch('touchMove',[firstMoved,otherMoved]);
+    await retry(async()=>((await savedPose([20]))[0]-beforeExtra+4096)%4096===128,
+      'The original aiming finger stopped turning the camera');
+    await touch('touchEnd',[firstMoved]);
+    const [afterFirst]=await savedPose([20]);
+    await touch('touchMove',[{...otherMoved,x:280}]);
+    await wait(120);
+    assert.equal((await savedPose([20]))[0],afterFirst,'An already-held finger took over after release');
+    await touch('touchEnd');
+    await touch('touchStart',[otherAim]);
+    await touch('touchMove',[otherMoved]);
+    await touch('touchEnd');
+    await retry(async()=>((await savedPose([20]))[0]-afterFirst+4096)%4096===128,
+      'A fresh aiming press did not turn the camera');
+    console.log('Browser touch aim kept the original finger and accepted a fresh press after release.');
     assert.deepEqual(failures,[]);
     console.log('Touch landscape check passed: Pause and resume worked, buttons fit, two fingers walked and turned together, releasing either left the other working, and input recovered after touch cancellation.');
   }else if(background){

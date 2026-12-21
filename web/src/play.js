@@ -395,17 +395,22 @@ export async function boot(root) {
   canvas.addEventListener('contextmenu',e=>e.preventDefault());
   canvas.addEventListener('pointerdown',e=>{
     if(!active)return;
-    if(e.pointerType==='touch'){touch=e.pointerId;touchX=e.clientX;touchY=e.clientY;canvas.setPointerCapture(touch);}
+    if(e.pointerType==='touch'){
+      if(touch!==null)return;
+      touch=e.pointerId;touchX=e.clientX;touchY=e.clientY;
+      canvas.setPointerCapture(touch);
+    }
     else if(e.button===0||e.button===2)edit(e.button===0?0:1);
   });
   canvas.addEventListener('pointermove',e=>{
-    if(!active || (coarse && e.pointerId!==touch))return;
+    if(!active)return;
     if(e.pointerType==='touch'){
+      if(e.pointerId!==touch)return;
       pendingLookX+=Math.round(e.clientX-touchX)*sensitivity;
       pendingLookY+=Math.round(e.clientY-touchY)*sensitivity;
       touchX=e.clientX;touchY=e.clientY;
     }
-    else {pendingLookX+=Math.round(e.movementX)*sensitivity;pendingLookY+=Math.round(e.movementY)*sensitivity;}
+    else if(!coarse){pendingLookX+=Math.round(e.movementX)*sensitivity;pendingLookY+=Math.round(e.movementY)*sensitivity;}
   });
   for(const evt of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(evt,e=>{if(e.pointerId===touch)touch=null;});
   for(const button of root.querySelectorAll('[data-key]')){
