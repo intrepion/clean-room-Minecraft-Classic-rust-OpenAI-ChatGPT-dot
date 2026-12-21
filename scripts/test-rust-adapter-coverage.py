@@ -40,6 +40,15 @@ class DesktopCoverageChecks(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
                 check(invalid, profiles)
 
+    def test_server_startup_uses_binary_not_a_test_harness(self):
+        target = {"name": "ochre-server", "kind": ["bin"]}
+        executable = {"target": target, "profile": {"test": False}, "executable": "/server"}
+        harness = {"target": target, "profile": {"test": True}, "executable": "/harness"}
+        choose = HELPER["native_server_executable"]
+        self.assertEqual(choose([harness, executable]), "/server")
+        with self.assertRaises(RuntimeError):
+            choose([harness])
+
     def test_filters_non_desktop_lines_and_accepts_duplicate_counters(self):
         root = HELPER["ROOT"]
         samples = (
