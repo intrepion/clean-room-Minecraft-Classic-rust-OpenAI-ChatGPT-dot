@@ -43,6 +43,7 @@ const wasm = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/game.wasm`;
     <dialog id="restore-dialog" aria-labelledby="restore-title">
       <h2 id="restore-title">Replace this island?</h2>
       <p>This backup replaces the world in this browser. Download a backup of your current island first if you want to keep it.</p>
+      <p id="restore-error" role="alert"></p>
       <form method="dialog">
         <button id="restore-cancel" type="submit" autofocus>Cancel</button>
         <button id="restore-confirm" type="button">Replace world</button>

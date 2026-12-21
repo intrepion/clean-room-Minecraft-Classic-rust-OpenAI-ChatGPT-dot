@@ -307,7 +307,7 @@ export async function boot(root) {
     resumePress=null;
     if(tapped) resumeTouch();
   });
-  const picker=q('#restore-file');
+  const picker=q('#restore-file'), restoreError=q('#restore-error');
   let restoreBytes=null, restoreRequest=0;
   q('#restore').addEventListener('click',()=>picker.click());
   picker.addEventListener('change',async()=>{
@@ -320,6 +320,7 @@ export async function boot(root) {
       if(request!==restoreRequest) return;
       if(!stage(bytes)||!api.check_save(bytes.length)) throw new Error('invalid');
       restoreBytes=bytes;
+      restoreError.textContent='';
       // The file read can finish after the player has reentered the island.
       setPlaying(false);
       if(document.pointerLockElement===canvas)document.exitPointerLock();
@@ -335,18 +336,21 @@ export async function boot(root) {
   q('#restore-confirm').addEventListener('click',()=>{
     const bytes=restoreBytes;
     if(!confirmation.open||!bytes) return;
-    restoreBytes=null;
+    // Re-stage the same bytes on each attempt. Confirmation can be retried
+    // if local storage temporarily refuses the write.
+    if(!stage(bytes)||!api.check_save(bytes.length)){
+      confirmation.close();
+      msg('Not a valid world backup. Your world was not changed.');
+      return;
+    }
     try {
-      // Recheck the staged bytes, then commit to storage before replacing the
-      // live world. The remaining load is synchronous and uses the same bytes.
-      if(!stage(bytes)||!api.check_save(bytes.length)) throw new Error('invalid');
       const blocked=writeWorld(bytes);
       if(blocked) { confirmation.close();msg(blocked);return; }
     } catch {
-      confirmation.close();
-      msg('Could not save the backup. Your world was not changed.');
+      restoreError.textContent='Your world was not changed. Check browser storage and try again, or cancel.';
       return;
     }
+    restoreBytes=null;
     api.load_save(bytes.length);
     clearTimeout(saveTimer);
     saveTimer=0;

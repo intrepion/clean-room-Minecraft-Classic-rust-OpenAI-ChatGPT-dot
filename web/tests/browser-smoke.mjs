@@ -838,12 +838,11 @@ try {
     await evaluate("window.ochreSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(){throw new Error('test storage denial')}");
     await tap('#restore-confirm');
     assert.equal(await saved(),startingSave);
-    assert.match(await evaluate("document.querySelector('#status').textContent"),/not changed/);
+    assert.equal(await confirmOpen(),true,'Storage denial should keep the chosen backup open for retry');
+    assert.match(await evaluate("document.querySelector('#restore-error').textContent"),/not changed.*try again/i);
     await evaluate("Storage.prototype.setItem=window.ochreSetItem;document.querySelector('#save').click()");
     assert.equal(await saved(),startingSave, 'Storage denial must preserve the live world too');
 
-    await chooseBackup('ochre-reach.ocr');
-    await retry(confirmOpen,'Restore confirmation did not reopen');
     // A separate top-level page opens the old save in the same browser profile.
     const {targetId}=await send('Target.createTarget',{url:'about:blank',background:true});
     const {sessionId}=await send('Target.attachToTarget',{targetId,flatten:true});
@@ -852,7 +851,9 @@ try {
     await retry(()=>stale("document.querySelector('#save')?.disabled===false"),'Second tab did not load the old save');
     assert.equal(await stale("localStorage.getItem('ochre-reach:world:v1')"),startingSave);
     await tap('#restore-confirm');
+    assert.equal(await confirmOpen(),false);
     assert.equal(await saved(),liveSave);
+    console.log('Browser backup retry restored the same selected file after a denied write.');
     await stale("document.querySelector('#save').click()");
     assert.ok((await saved())===liveSave,'An older tab overwrote the restored world');
     assert.match(await stale("document.querySelector('#status').textContent"),/another tab/);
