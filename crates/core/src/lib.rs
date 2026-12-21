@@ -389,6 +389,40 @@ mod tests {
     }
 
     #[test]
+    fn jump_stops_at_a_low_ceiling_only_when_the_body_overlaps_it() {
+        let mut fixture = Game::new(0);
+        fixture.voxels.fill(0);
+        for x in [20, 21] {
+            fixture.voxels[index([x, 9, 20]).unwrap()] = Block::Ochre as u8;
+        }
+        fixture.voxels[index([21, 12, 20]).unwrap()] = Block::Timber as u8;
+        let ceiling_limit = 12 * S - BODY;
+
+        for (overlap, offset) in [(false, 0), (true, 1)] {
+            let mut game = fixture.clone();
+            let grounded = [21 * S - R + offset, 10 * S, 20 * S + S / 2];
+            game.p = grounded;
+            let mut peak = grounded[1];
+            for tick in 0..60 {
+                game.tick(0, 0, tick == 0);
+                assert!(!game.collides(game.p), "overlap={overlap}, tick={tick}");
+                assert_eq!([game.p[0], game.p[2]], [grounded[0], grounded[2]]);
+                peak = peak.max(game.p[1]);
+            }
+            if overlap {
+                assert_eq!(peak, ceiling_limit, "jump must stop at exact contact");
+            } else {
+                assert!(
+                    peak > ceiling_limit,
+                    "a neighboring ceiling must not stop the jump"
+                );
+            }
+            assert_eq!(game.p, grounded);
+            assert_eq!(game.vy, 0);
+        }
+    }
+
+    #[test]
     fn forward_and_backward_follow_the_camera_heading() {
         for (quarter_turn, [dx, dz]) in [(false, [0, 77]), (true, [77, 0])] {
             for direction in [-1, 1] {
