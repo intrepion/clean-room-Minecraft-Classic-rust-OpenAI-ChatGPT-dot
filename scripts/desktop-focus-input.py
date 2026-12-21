@@ -576,6 +576,22 @@ def main(mode, game, socket, work):
                 expect_label(app, node, text, 562, 412, 13)
 
             backup_label("F7 BACKUP")
+            previous_save = save.with_name("previous-island.save")
+            save.rename(previous_save)
+            save.mkdir()  # Force rename to fail without depending on user privileges.
+            send("s")
+            expect_label(app, node, "SAVE FAILED", 574, 24, 11)
+            backup_label("F7 BACKUP")
+            if not save.is_dir() or list(save.iterdir()) or previous_save.read_bytes() != aimed:
+                raise RuntimeError("Failed F5 save altered the destination or prior save")
+            save.rmdir()
+            previous_save.rename(save)
+            before_retry = save.stat().st_ino
+            send("s")
+            wait_for(lambda: read_label(app, node, 574, 24, 11) != label_mask("SAVE FAILED", 11) or None,
+                     "save warning to clear after F5 retry")
+            if save.stat().st_ino == before_retry or save.read_bytes() != aimed:
+                raise RuntimeError("F5 retry did not rewrite the exact paused island")
             send("rfe7")
             backup_label("BACKUP SAVED")
             first, = wait_for(lambda: list(backups.glob("*.ocr")) or None, "first completed backup")
@@ -627,6 +643,7 @@ def main(mode, game, socket, work):
             if backups.read_bytes() != b"blocked destination" or save.read_bytes() != edited:
                 raise RuntimeError("Read-only preview touched the normal save or backup destination")
             finish_keyboard()
+            print("Desktop F5 failure rendered a warning; retry cleared it and saved exact bytes.")
             print("Desktop live backup: ready, saved, and failed labels rendered; preview has no backup action.")
             print("Original backups and the same-session retry matched the unsaved edit; autosave was unchanged until normal close.")
             return

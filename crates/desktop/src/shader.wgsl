@@ -53,6 +53,13 @@ struct HudVertex {
     }
     let quad = array<vec2f,6>(vec2f(-.5,-.5),vec2f(.5,-.5),vec2f(.5,.5),
         vec2f(-.5,-.5),vec2f(.5,.5),vec2f(-.5,.5));
+    if i == 13u {
+        let panel = quad[v] * vec2f(152, 24);
+        let scale = min(1.0, min(cam.hud.x / 168.0, cam.hud.y / 84.0));
+        let top = vec2f(0, cam.hud.y/2.0 - 29.0*scale);
+        return HudVertex(vec4f((top + panel*scale)*2.0/cam.hud.xy,0,1),
+            vec4f(0.04, 0.07, 0.07, 0.97), panel, 2u);
+    }
     if i == 12u {
         if cam.heading.w > 0.5 {
             let ring = quad[v] * vec2f(26);
@@ -77,6 +84,16 @@ fn letter(pixel: vec2i, glyph: u32) -> bool {
 
 @fragment fn hud_fs(h:HudVertex) -> @location(0) vec4f {
     if h.kind == 0u { return h.color; }
+    if h.kind == 2u {
+        let row = vec2i(floor((vec2f(h.panel.x, -h.panel.y)+vec2f(66,5))/2.0));
+        if row.x >= 0 && row.x < 66 {
+            let label = array<u32,11>(9u,1u,23u,3u,0u,13u,1u,12u,18u,3u,2u);
+            if letter(vec2i(row.x%6,row.y),label[u32(row.x/6)]) {
+                return vec4f(1,0.70,0.52,1);
+            }
+        }
+        return h.color;
+    }
     if h.kind == 3u {
         let radius_squared = dot(h.panel, h.panel);
         if radius_squared < 64.0 || radius_squared > 144.0 { discard; }
