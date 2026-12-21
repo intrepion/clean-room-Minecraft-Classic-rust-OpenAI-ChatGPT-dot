@@ -475,11 +475,11 @@ def main(mode, game, socket, work):
             return tuple(glyphs)
 
         # Independent expected raster of the labels, not read from the executable.
-        glyphs = dict(zip(" ABCDEFIKLMNOPRSTUVW7", [
+        glyphs = dict(zip(" ABCDEFIKLMNOPRSTUVW78", [
             0, 0x0e8fe31, 0x1e8fa3e, 0x0f8420f, 0x1e8c63e, 0x1f87a1f, 0x1f87a10,
             0x1151084, 0x12a6292, 0x108421f, 0x11dd631, 0x11cd671, 0x0e8c62e,
             0x1e8fa10, 0x1e8fa51, 0x0f8383e, 0x1f21084, 0x118c62e, 0x118c544, 0x118d771,
-            0x1f08884,
+            0x1f08884, 0x0e8ba2e,
         ], strict=True))
 
         def label_mask(label, columns):
@@ -581,6 +581,7 @@ def main(mode, game, socket, work):
             save.mkdir()  # Force rename to fail without depending on user privileges.
             send("s")
             expect_label(app, node, "SAVE FAILED", 574, 24, 11)
+            send("8")  # F8 cannot discard after only a failed manual save.
             backup_label("F7 BACKUP")
             if not save.is_dir() or list(save.iterdir()) or previous_save.read_bytes() != aimed:
                 raise RuntimeError("Failed F5 save altered the destination or prior save")
@@ -633,6 +634,37 @@ def main(mode, game, socket, work):
             close_game(app)
             if save.read_bytes() != edited:
                 raise RuntimeError("Backup differs from the exact island saved at normal close")
+            def blocked_close():
+                active, window = fullscreen_game()
+                previous_save = save.with_name("saved-before-close")
+                save.rename(previous_save)
+                save.mkdir()
+                if not all(r["success"] for r in sway(f"[con_id={window}] kill")):
+                    raise RuntimeError("Could not request close in the private compositor")
+                expect_label(active, window, "SAVE FAILED", 574, 24, 11)
+                expect_label(active, window, "F8 DISCARD", 574, 38, 11)
+                if previous_save.read_bytes() != edited or not save.is_dir() or list(save.iterdir()):
+                    raise RuntimeError("Failed close altered the save or blocked destination")
+                return active, previous_save
+
+            app, previous = blocked_close()
+            save.rmdir()
+            previous.rename(save)
+            inode = save.stat().st_ino
+            close_game(app)  # A second ordinary close retries, rather than discarding.
+            if save.stat().st_ino == inode or save.read_bytes() != edited:
+                raise RuntimeError("Close retry did not save the exact island")
+
+            app, previous = blocked_close()
+            send("8")
+            if app.wait(timeout=5):
+                raise RuntimeError("Explicit discard did not exit successfully")
+            closed_game_pids.append(app.pid)
+            if previous.read_bytes() != edited or not save.is_dir() or list(save.iterdir()):
+                raise RuntimeError("Explicit discard touched the previous save or blocked destination")
+            save.rmdir()
+            previous.rename(save)
+
             app, node = fullscreen_game("--preview-backup", str(archived / first.name))
             expect_label(app, node, "NORMAL", 658, 390, 6)
             absent = {label_mask(label, 13) for label in ("F7 BACKUP", "BACKUP SAVED", "BACKUP FAILED")}
@@ -643,6 +675,7 @@ def main(mode, game, socket, work):
             if backups.read_bytes() != b"blocked destination" or save.read_bytes() != edited:
                 raise RuntimeError("Read-only preview touched the normal save or backup destination")
             finish_keyboard()
+            print("Desktop failed close kept the island open; retry saved it and explicit discard preserved the prior save.")
             print("Desktop F5 failure rendered a warning; retry cleared it and saved exact bytes.")
             print("Desktop live backup: ready, saved, and failed labels rendered; preview has no backup action.")
             print("Original backups and the same-session retry matched the unsaved edit; autosave was unchanged until normal close.")
