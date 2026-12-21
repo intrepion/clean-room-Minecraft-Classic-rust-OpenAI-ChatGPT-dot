@@ -111,8 +111,9 @@ def remove_phone(phone):
 
 
 def verify_restore_confirmation(phone, test_run, root, save, fixtures, before):
-    fixture = save.parents[len(SAVE_PATH.parts) - 1] / "tmp/ochre-restore-fixture.ocr"
-    fixture.parent.mkdir(exist_ok=True)
+    # Use persistent app support, not tmp, which the simulator may purge.
+    fixture_name = "ochre-restore-fixture.ocr"
+    fixture = save.with_name(fixture_name)
     expected = fixtures / "replaced.save"
     incoming = expected.read_bytes()
     broken = (fixtures / "broken.save").read_bytes()
@@ -132,9 +133,9 @@ def verify_restore_confirmation(phone, test_run, root, save, fixtures, before):
         before_relaunch = revision_of(source.fileno())
 
     run_phase(phone, test_run, root, "testRelaunchRestoredIsland")
-    poll_save(phone, save, expected, before, "Relaunch autosaved the restored world",
-              after_revision=before_relaunch)
-    if fixture.read_bytes() != incoming:
+    save = poll_save(phone, save, expected, before, "Relaunch autosaved the restored world",
+                     after_revision=before_relaunch)
+    if save.with_name(fixture_name).read_bytes() != incoming:
         raise RuntimeError("The selected fixture was modified")
     print("Restore probe: all three states checked, input fixture unchanged; Files provider not exercised.",
           flush=True)

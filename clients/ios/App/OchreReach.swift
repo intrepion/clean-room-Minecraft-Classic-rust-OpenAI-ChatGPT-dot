@@ -195,10 +195,12 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
         if ProcessInfo.processInfo.arguments.contains("--restore-confirmation-fixture") {
             // The probe uses only a known file seeded inside its disposable app.
             // The standard simulator and device builds do not include this path.
-            let copy = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
-                .appendingPathComponent("tmp", isDirectory: true)
+            let support = FileManager.default.urls(
+                for: .applicationSupportDirectory, in: .userDomainMask
+            ).first
+            let copy = support?.appendingPathComponent("Ochre Reach", isDirectory: true)
                 .appendingPathComponent("ochre-restore-fixture.ocr")
-            let candidate = try? IslandStorage.readBackupCopy(at: copy)
+            let candidate = copy.flatMap { try? IslandStorage.readBackupCopy(at: $0) }
             restoreInProgress = true
             stopNavigation()
             confirmBackup(candidate)
