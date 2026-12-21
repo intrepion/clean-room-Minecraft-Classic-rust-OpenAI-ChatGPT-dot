@@ -81,6 +81,25 @@ coverage, hardware performance, or a measure of interactive event coverage.
 The desktop source and tests grew since the baseline, so compare the
 reported counts rather than attributing the percentage change to a
 single test. The 164 lines still unhit in the combined report include
-paths outside the one-frame workload. Exercise resize and redraw in the
-existing isolated desktop smoke before considering any desktop coverage
-threshold. No CI gates changed.
+paths outside the one-frame workload. The optional resize report below
+measures one of those paths. No CI gates changed.
+
+## Optional desktop resize and redraw coverage
+
+With the same Linux prerequisites and `jq`:
+
+```sh
+RUSTUP_TOOLCHAIN=1.100.1 python3 -B scripts/report-rust-adapter-coverage.py --desktop-resize
+```
+
+This keeps the default and first-frame measurements intact and adds
+another run with the same instrumented app in a fresh private compositor.
+The smoke requires correctly sized surface presentations at 640×400
+and 1024×640, in order, without writing a save. Its profile is combined
+by source line, not by summing counters across workloads.
+
+On Omarchy ARM64 (source `a5cebe2` plus this report tooling, Rust 1.100.1,
+Dec 20 PST), the extra run added eight lines beyond the tests plus first
+frame: seven in `main.rs` and one in `gpu.rs`. The total was
+1,230/1,386 (88.74%). This verifies software-GL presentation at both
+sizes, not visual clipping, physical display behavior, or branch coverage.

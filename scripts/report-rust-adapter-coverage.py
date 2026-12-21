@@ -58,22 +58,34 @@ def desktop_lcov(output):
     return files
 
 
+def union_line_hits(*profiles):
+    combined = {}
+    for profile in profiles:
+        for name, lines in profile.items():
+            target = combined.setdefault(name, {})
+            for line, hit in lines.items():
+                target[line] = target.get(line, False) or hit
+    return combined
+
+
 def combine_desktop_lines(unit, smoke):
     # Compare source lines, not function hashes: the bin and test binaries
     # may have different cfg(test) bodies and Cargo feature unification.
-    added = {}
-    covered = count = 0
-    for name in sorted(unit.keys() | smoke.keys()):
-        before, after = unit.get(name, {}), smoke.get(name, {})
-        added[name] = sum(hit and not before.get(line, False) for line, hit in after.items())
-        covered += sum(before.values()) + added[name]
-        count += len(before.keys() | after.keys())
-    return {"lines": {"covered": covered, "count": count}, "additional_covered_lines": added}
+    combined = union_line_hits(unit, smoke)
+    return {
+        "lines": {
+            "covered": sum(sum(lines.values()) for lines in combined.values()),
+            "count": sum(map(len, combined.values())),
+        },
+        "additional_covered_lines": {
+            name: sum(hit and not unit.get(name, {}).get(line, False)
+                      for line, hit in combined[name].items())
+            for name in sorted(combined)
+        },
+    }
 
 
-def first_frame(work, env):
-    if sys.platform != "linux" or not all(shutil.which(tool) for tool in ("sway", "swaymsg", "timeout")):
-        raise RuntimeError("Desktop first-frame coverage requires Linux with Sway and software GL")
+def instrumented_desktop(work, env):
     # This instrumented build is not the uninstrumented release benchmark.
     env["LLVM_PROFILE_FILE"] = str(work / "build-%m-%p.profraw")
     built = checked(["cargo", "build", "--locked", "--profile", "test", "-p", COMPONENTS["desktop"],
@@ -81,15 +93,23 @@ def first_frame(work, env):
     binary, = [entry["executable"] for line in built.splitlines() if line.startswith("{")
                for entry in (json.loads(line),) if entry.get("reason") == "compiler-artifact"
                and entry.get("executable") and entry.get("target", {}).get("name") == COMPONENTS["desktop"]]
-    env["LLVM_PROFILE_FILE"] = str(work / "first-frame-%m-%p.profraw")
-    output = checked([ROOT / "scripts" / "smoke-desktop-linux.sh", binary], env=env)
-    profiles = sorted(work.glob("first-frame-*.profraw"))
-    if "desktop smoke: presented one frame" not in output or not profiles:
-        raise RuntimeError("The desktop smoke did not present and emit a profile")
-    return binary, profiles
+    return binary
 
 
-def report(work, desktop_smoke=False):
+def desktop_smoke_profiles(work, env, binary, *, label, options, expected):
+    env["LLVM_PROFILE_FILE"] = str(work / f"{label}-%m-%p.profraw")
+    output = checked([ROOT / "scripts" / "smoke-desktop-linux.sh", *options, binary], env=env)
+    profiles = sorted(work.glob(f"{label}-*.profraw"))
+    if expected not in output.splitlines() or not profiles:
+        raise RuntimeError(f"Desktop {label} did not present and emit a profile")
+    return profiles
+
+
+def report(work, desktop_smoke=False, desktop_resize=False):
+    if desktop_smoke or desktop_resize:
+        tools = ("sway", "swaymsg", "timeout", "jq") if desktop_resize else ("sway", "swaymsg", "timeout")
+        if sys.platform != "linux" or not all(shutil.which(tool) for tool in tools):
+            raise RuntimeError(f"Desktop smoke coverage requires Linux and {', '.join(tools)}")
     sysroot = Path(checked(["rustc", "--print", "sysroot"]).strip())
     rust = checked(["rustc", "-vV"]).splitlines()
     host = next(line.removeprefix("host: ") for line in rust if line.startswith("host: "))
@@ -133,14 +153,17 @@ def report(work, desktop_smoke=False):
         "lines": {part: owned_lines(files, ROOT / "crates" / part / "src")
                   for part in COMPONENTS},
     }
-    if desktop_smoke:
+    if desktop_smoke or desktop_resize:
         unit = desktop_lcov(export_coverage(work / "tests.profdata", profdata, cov, raw,
                                             binaries, ["-format=lcov"]))
         measured = {"covered": sum(sum(v.values()) for v in unit.values()),
                     "count": sum(map(len, unit.values()))}
         if not measured["count"]:
             raise RuntimeError("No authored desktop test coverage")
-        binary, first_frame_profiles = first_frame(work, env)
+        binary = instrumented_desktop(work, env)
+        first_frame_profiles = desktop_smoke_profiles(
+            work, env, binary, label="first-frame", options=[],
+            expected="desktop smoke: presented one frame")
         smoke = desktop_lcov(export_coverage(work / "frame.profdata", profdata, cov,
                                              first_frame_profiles, [binary], ["-format=lcov"]))
         if not smoke:
@@ -150,6 +173,18 @@ def report(work, desktop_smoke=False):
             "test_lines": measured,
             **combine_desktop_lines(unit, smoke),
         }
+        if desktop_resize:
+            profiles = desktop_smoke_profiles(
+                work, env, binary, label="resize", options=["--resize"],
+                expected="desktop resize smoke: presented 640x400 and 1024x640")
+            resize = desktop_lcov(export_coverage(work / "resize.profdata", profdata, cov, profiles,
+                                                  [binary], ["-format=lcov"]))
+            if not resize:
+                raise RuntimeError("No authored desktop resize coverage")
+            results["desktop_tests_plus_first_frame_and_resize"] = {
+                "scope": "LCOV source-line union; private Linux software GL, first frame and two resizes",
+                **combine_desktop_lines(union_line_hits(unit, smoke), resize),
+            }
     return results
 
 
@@ -158,6 +193,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--desktop-smoke", action="store_true",
                         help="also measure a private Linux software-GL first frame")
+    parser.add_argument("--desktop-resize", action="store_true",
+                        help="include the first-frame report plus a private two-size redraw run (requires jq)")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="ochre-adapter-cov-") as folder:
-        print(json.dumps(report(Path(folder), desktop_smoke=args.desktop_smoke), indent=2))
+        print(json.dumps(report(Path(folder), desktop_smoke=args.desktop_smoke,
+                                desktop_resize=args.desktop_resize), indent=2))
