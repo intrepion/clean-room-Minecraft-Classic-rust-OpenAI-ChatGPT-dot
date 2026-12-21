@@ -295,6 +295,37 @@ try {
     await retry(async()=>((await savedPose([20]))[0]-afterFirst+4096)%4096===128,
       'A fresh aiming press did not turn the camera');
     console.log('Browser touch aim kept the original finger and accepted a fresh press after release.');
+    const movementButton='[data-key="KeyW"]';
+    const firstHeld={...await centerOf(movementButton),id:6};
+    const extraHeld={...firstHeld,x:firstHeld.x+5,id:7};
+    assert.equal(await evaluate(`document.elementFromPoint(${extraHeld.x},${extraHeld.y})?.closest('[data-key]')?.dataset.key`),'KeyW');
+    const beforeHold=await position();
+    await touch('touchStart',[firstHeld]);
+    await retry(async()=>moved(await position(),beforeHold),'Forward did not start with the first finger');
+    await touch('touchStart',[firstHeld,extraHeld]);
+    await touch('touchEnd',[extraHeld]);
+    const afterExtra=await position();
+    await retry(async()=>moved(await position(),afterExtra),'Releasing one of two fingers on Forward stopped movement');
+    await touch('touchEnd');
+    const afterRelease=await position();
+    await wait(160);
+    assert.deepEqual(await position(),afterRelease,'Forward continued after the last finger lifted');
+
+    const key=(type)=>send('Input.dispatchKeyEvent',{type,code:'KeyW',key:'w',windowsVirtualKeyCode:87});
+    await touch('touchStart',[firstHeld]);
+    await key('keyDown');
+    await key('keyUp');
+    const afterKey=await position();
+    await retry(async()=>moved(await position(),afterKey),'Releasing W stopped the held touch button');
+    await key('keyDown');
+    await touch('touchEnd');
+    const afterTouch=await position();
+    await retry(async()=>moved(await position(),afterTouch),'Lifting the touch finger stopped held W');
+    await key('keyUp');
+    const afterBoth=await position();
+    await wait(160);
+    assert.deepEqual(await position(),afterBoth,'Forward continued after both inputs were released');
+    console.log('Browser touch movement preserved overlapping finger and keyboard holds.');
     assert.deepEqual(failures,[]);
     console.log('Touch landscape check passed: Pause and resume worked, buttons fit, two fingers walked and turned together, releasing either left the other working, and input recovered after touch cancellation.');
   }else if(background){
