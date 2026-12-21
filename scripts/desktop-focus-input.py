@@ -543,6 +543,35 @@ def main(mode, game, socket, work):
                               "interval_s": 0.25, "resources": report}))
             return
 
+        if mode == "live-backup":
+            app, _ = open_game(env=game_env)
+            close_game(app)
+            aimed = bytearray(save.read_bytes())
+            struct.pack_into("<i", aimed, 24, -750)
+            save.write_bytes(aimed)
+            backups = save.parent / "backups"
+
+            app, _ = open_game(env=game_env)
+            send("rfe7")
+            first, = wait_for(lambda: list(backups.glob("*.ocr")) or None, "first completed backup")
+            edited = first.read_bytes()
+            if len(edited) != len(aimed) or edited[:4] != b"OCR1":
+                raise RuntimeError("Invalid backup format")
+            delta = [(a, b) for a, b in zip(aimed[28:], edited[28:], strict=True) if a != b]
+            if len(delta) != 1 or delta[0][0] not in range(1, 6) or delta[0][1] != 0:
+                raise RuntimeError("Backup did not capture the unsaved one-block edit")
+            send("7")
+            copies = wait_for(lambda: paths if len(paths := list(backups.glob("*.ocr"))) == 2
+                              else None, "second completed backup")
+            if any(path.read_bytes() != edited for path in copies) or save.read_bytes() != aimed:
+                raise RuntimeError("Repeated export lost edits or touched the autosave")
+            close_game(app)
+            if save.read_bytes() != edited:
+                raise RuntimeError("Backup differs from the exact island saved at normal close")
+            finish_keyboard()
+            print("Desktop live backup: two distinct files match the exact unsaved block edit; autosave unchanged until close.")
+            return
+
         if mode == "save-lifecycle":
             baseline_data = work / "baseline-data"
             baseline_data.mkdir()

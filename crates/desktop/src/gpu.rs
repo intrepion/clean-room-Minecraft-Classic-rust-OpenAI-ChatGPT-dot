@@ -7,6 +7,7 @@ use winit::window::Window;
 pub struct PauseHud {
     pub controller_ready: bool,
     pub mouse_speed: u8,
+    pub backup_status: u8,
 }
 
 pub struct Gpu {
@@ -240,7 +241,9 @@ impl Gpu {
             x,
             y,
             z,
-            pause.map_or(0.0, |hud| f32::from(hud.mouse_speed)),
+            pause.map_or(0.0, |hud| {
+                f32::from(hud.mouse_speed + 3 * hud.backup_status)
+            }),
             a,
             b,
             c,
