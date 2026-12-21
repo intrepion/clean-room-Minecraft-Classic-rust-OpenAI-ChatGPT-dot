@@ -48,7 +48,7 @@ To check a successful offline update, first run `PAGES_BASE=/clean-room-Minecraf
 
 For the touch browser's pause behavior, run `npm --prefix web run test:smoke -- --touch-background` against a loopback preview. The check uses Chromium touch emulation and a real tab switch while holding Forward. It verifies that the game pauses, does not resume by itself, and accepts a fresh touch after explicit resume. It does not exercise a physical touchscreen or a mobile OS app switch.
 
-The native Linux `scripts/smoke-desktop-linux.sh --focus-input` probe also checks IJKL aiming, release, and F/G editing. It uses a disposable Wayland keyboard and verifies exact saved voxel changes without pointer input.
+The native Linux `scripts/smoke-desktop-linux.sh --focus-input` probe also checks IJKL aiming, release, and F/G editing. A disposable Wayland keyboard selects each of the five materials, places it in the same cleared voxel, and checks that no other voxel changes. The test leaves a block different from the original and verifies the exact save after a normal close and fresh launch, without pointer input.
 
 On Linux, `scripts/smoke-desktop-linux.sh --target-hud target/release/ochre-desktop`
 adds a native reticle check to the isolated keyboard probe. It needs `grim`
