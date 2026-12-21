@@ -38,13 +38,15 @@ struct HudVertex {
     if i == 1u { size = size.yx; }
     if i >= 2u {
         let index = (i-2u)%5u;
-        center = vec2f((f32(index)-2.0)*42.0, -cam.hud.y/2.0+34.0);
+        // 206 pixels across at full size, with eight pixels of margin per side.
+        let palette_scale = min(1.0, cam.hud.x / 222.0);
+        center = vec2f((f32(index)-2.0)*42.0*palette_scale, -cam.hud.y/2.0+34.0);
         if i < 7u {
-            size = vec2f(38);
+            size = vec2f(38.0 * palette_scale);
             color = select(vec4f(0.02,0.025,0.03,0.85), vec4f(1,0.89,0.69,1),
                 index == u32(cam.hud.z));
         } else {
-            size = vec2f(30);
+            size = vec2f(30.0 * palette_scale);
             color = array<vec4f,5>(vec4f(0.68,0.31,0.12,1),vec4f(0.73,0.48,0.30,1),
                 vec4f(0.85,0.80,0.64,1),vec4f(0.42,0.27,0.14,1),vec4f(0.13,0.55,0.56,1))[index];
         }
