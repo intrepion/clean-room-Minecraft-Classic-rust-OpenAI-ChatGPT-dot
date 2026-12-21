@@ -30,8 +30,8 @@ const wasm = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/game.wasm`;
       <button id="enter" type="button" disabled>Enter the island</button>
       <button id="restore" type="button" disabled>Restore backup</button>
       <input id="restore-file" type="file" accept=".ocr,.save,application/octet-stream" hidden />
-      <label class="mouse-setting" for="mouse-sensitivity">
-        Mouse sensitivity
+      <label class="look-setting" for="mouse-sensitivity">
+        Look sensitivity
         <select id="mouse-sensitivity">
           <option value="0.5">Slow</option>
           <option value="1" selected>Normal</option>

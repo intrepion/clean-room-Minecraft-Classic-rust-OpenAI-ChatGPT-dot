@@ -155,28 +155,28 @@ export async function boot(root) {
   }
   sound.addEventListener('click',toggleSound);
   const sensitivityControl=q('#mouse-sensitivity');
-  function mouseScale(value){
+  function lookScale(value){
     return value==='0.5'?0.5:value==='2'?2:1;
   }
-  let sensitivity=1,mouseX=0,mouseY=0;
-  try { sensitivity=mouseScale(localStorage.getItem(sensitivityKey)); }
+  let sensitivity=1,pendingLookX=0,pendingLookY=0;
+  try { sensitivity=lookScale(localStorage.getItem(sensitivityKey)); }
   catch { /* Preferences must not prevent play. */ }
   sensitivityControl.value=String(sensitivity);
   sensitivityControl.addEventListener('change',()=>{
-    sensitivity=mouseScale(sensitivityControl.value);
+    sensitivity=lookScale(sensitivityControl.value);
     sensitivityControl.value=String(sensitivity);
-    mouseX=mouseY=0;
+    pendingLookX=pendingLookY=0;
     try {localStorage.setItem(sensitivityKey,String(sensitivity));}
     catch { /* The current session still uses the new speed. */ }
   });
   const coarse=matchMedia('(pointer: coarse)').matches;
   const keys=new Set();
-  let active=false, block=1, previous=0, lag=0, count=0, seen=-1, scheduled=0, dirty=true, dx=0,dy=0, jump=false;
+  let active=false, block=1, previous=0, lag=0, count=0, seen=-1, scheduled=0, dirty=true, jump=false;
   function setPlaying(value){
     active=value&&!!uniforms;
     root.toggleAttribute('data-playing',active);
     q('#intro').hidden=active;
-    if (!active) {keys.clear();previous=0;lag=0;dx=dy=mouseX=mouseY=0;jump=false;touch=null;}
+    if (!active) {keys.clear();previous=0;lag=0;pendingLookX=pendingLookY=0;jump=false;touch=null;}
     queue();
   }
   function select(value){
@@ -195,12 +195,11 @@ export async function boot(root) {
       lag=Math.min(lag+(previous? now-previous:0),fixedStep*5);
       for(;lag>=fixedStep;lag-=fixedStep){
         const x=+keys.has('KeyD')-+keys.has('KeyA'),z=+keys.has('KeyW')-+keys.has('KeyS');
-        const mx=Math.trunc(mouseX),my=Math.trunc(mouseY);
-        mouseX-=mx;mouseY-=my;
-        const lookX=dx+mx+keyboardLookStep*(+keys.has('ArrowRight')-+keys.has('ArrowLeft'));
-        const lookY=dy+my+keyboardLookStep*(+keys.has('ArrowDown')-+keys.has('ArrowUp'));
+        const turnX=Math.trunc(pendingLookX),turnY=Math.trunc(pendingLookY);
+        pendingLookX-=turnX;pendingLookY-=turnY;
+        const lookX=turnX+keyboardLookStep*(+keys.has('ArrowRight')-+keys.has('ArrowLeft'));
+        const lookY=turnY+keyboardLookStep*(+keys.has('ArrowDown')-+keys.has('ArrowUp'));
         if(lookX||lookY)api.game_look(lookX,lookY);
-        dx=dy=0;
         api.game_tick(x,z,+jump);
         jump=false;
       }
@@ -384,7 +383,7 @@ export async function boot(root) {
     if(e.code==='Escape'&&coarse)setPlaying(false);
   });
   window.addEventListener('keyup',e=>keys.delete(e.code));
-  window.addEventListener('blur',()=>{keys.clear(); dx=dy=mouseX=mouseY=0;jump=false;});
+  window.addEventListener('blur',()=>{keys.clear(); pendingLookX=pendingLookY=0;jump=false;});
   document.addEventListener('visibilitychange',()=>{
     previous=0;lag=0;
     if(document.hidden){
@@ -401,8 +400,12 @@ export async function boot(root) {
   });
   canvas.addEventListener('pointermove',e=>{
     if(!active || (coarse && e.pointerId!==touch))return;
-    if(e.pointerType==='touch'){dx+=Math.round(e.clientX-touchX);dy+=Math.round(e.clientY-touchY);touchX=e.clientX;touchY=e.clientY;}
-    else {mouseX+=Math.round(e.movementX)*sensitivity;mouseY+=Math.round(e.movementY)*sensitivity;}
+    if(e.pointerType==='touch'){
+      pendingLookX+=Math.round(e.clientX-touchX)*sensitivity;
+      pendingLookY+=Math.round(e.clientY-touchY)*sensitivity;
+      touchX=e.clientX;touchY=e.clientY;
+    }
+    else {pendingLookX+=Math.round(e.movementX)*sensitivity;pendingLookY+=Math.round(e.movementY)*sensitivity;}
   });
   for(const evt of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(evt,e=>{if(e.pointerId===touch)touch=null;});
   for(const button of root.querySelectorAll('[data-key]')){
