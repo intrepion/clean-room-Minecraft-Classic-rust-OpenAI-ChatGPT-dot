@@ -123,7 +123,11 @@ int main(int argc, char **argv) {
         case 'K': key(keyboard, KEY_K, 0); break;
         case 'f': key(keyboard, KEY_F, 1); key(keyboard, KEY_F, 0); break;
         case 'g': key(keyboard, KEY_G, 1); key(keyboard, KEY_G, 0); break;
+        case '1': key(keyboard, KEY_1, 1); key(keyboard, KEY_1, 0); break;
+        case '2': key(keyboard, KEY_2, 1); key(keyboard, KEY_2, 0); break;
+        case '3': key(keyboard, KEY_3, 1); key(keyboard, KEY_3, 0); break;
         case '4': key(keyboard, KEY_4, 1); key(keyboard, KEY_4, 0); break;
+        case '5': key(keyboard, KEY_5, 1); key(keyboard, KEY_5, 0); break;
         case 'b': key(keyboard, KEY_S, 1); break;
         case 'B': key(keyboard, KEY_S, 0); break;
         case 'W': key(keyboard, KEY_W, 0); break;

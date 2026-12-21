@@ -45,39 +45,71 @@ def inspect(socket, pid, directory):
     # Opaque center fills (sRGB bytes when the surface uses an sRGB format).
     colors = [(215, 151, 97), (222, 184, 149), (237, 231, 209),
               (173, 142, 105), (101, 196, 197)]
-    for width, height in ((640, 400), (180, 160)):
-        if not all(reply["success"] for reply in sway(f"[con_id={con}] resize set {width} {height}")):
-            raise RuntimeError("Could not resize the test-owned game window")
+    with subprocess.Popen([directory / "keyboard", runtime / display],
+                          stdin=subprocess.PIPE) as keyboard:
+        try:
+            await_value(lambda: any(node.get("type") == "keyboard" for node in sway("-t", "get_inputs")),
+                        "private virtual keyboard")
+            await_value(lambda: (n := view()) and n["id"] == con and n["focused"],
+                        "test-owned window focus before resuming")
+            keyboard.stdin.write(b"r")
+            keyboard.stdin.flush()
+            for width, height in ((640, 400), (180, 160)):
+                if not all(reply["success"] for reply in sway(f"[con_id={con}] resize set {width} {height}")):
+                    raise RuntimeError("Could not resize the test-owned game window")
 
-        def palette_fits():
-            node = view()
-            if not node or node["id"] != con or not node["focused"]:
-                return None
-            rect = node["rect"]
-            if (rect["width"], rect["height"]) != (width, height):
-                return None
-            x, y = rect["x"], rect["y"] + height - 34
-            if not (0 <= x <= 1280-width and 0 <= y < 720):
-                raise RuntimeError("Test crop falls outside the private output")
-            ppm = subprocess.check_output(
-                ["grim", "-s", "1", "-g", f"{x},{y} {width}x1", "-t", "ppm", "-"],
-                timeout=3)
-            header = f"P6\n{width} 1\n255\n".encode()
-            if not ppm.startswith(header) or len(ppm) != len(header) + 3*width:
-                raise RuntimeError("Unexpected swatch crop format")
-            row = ppm[len(header):]
-            scale = min(1.0, width / 222.0)
-            for i, rgb in enumerate(colors):
-                center = width / 2 + (i-2) * 42 * scale
-                for dx in (-10, 0, 10):
-                    j = 3 * int(center + dx * scale)
-                    sample = row[j:j+3]
-                    if len(sample) != 3 or any(abs(a-b) > 3 for a, b in zip(sample, rgb, strict=True)):
+                def palette_fits(selected):
+                    node = view()
+                    if not node or node["id"] != con or not node["focused"]:
                         return None
-            return True
+                    rect = node["rect"]
+                    if (rect["width"], rect["height"]) != (width, height):
+                        return None
+                    x, y = rect["x"], rect["y"] + height - 34
+                    if not (0 <= x <= 1280-width and 0 <= y < 720):
+                        raise RuntimeError("Test crop falls outside the private output")
+                    ppm = subprocess.check_output(
+                        ["grim", "-s", "1", "-g", f"{x},{y} {width}x1", "-t", "ppm", "-"],
+                        timeout=3)
+                    header = f"P6\n{width} 1\n255\n".encode()
+                    if not ppm.startswith(header) or len(ppm) != len(header) + 3*width:
+                        raise RuntimeError("Unexpected swatch crop format")
+                    row = ppm[len(header):]
+                    scale = min(1.0, width / 222.0)
+                    highlights = []
+                    for i, rgb in enumerate(colors):
+                        center = width / 2 + (i-2) * 42 * scale
+                        for dx in (-10, 0, 10):
+                            j = 3 * int(center + dx * scale)
+                            sample = row[j:j+3]
+                            if len(sample) != 3 or any(abs(a-b) > 3 for a, b in zip(sample, rgb, strict=True)):
+                                return None
+                        # The backing border is 38 px wide; the fill ends at 15 px.
+                        j = 3 * int(center + 17 * scale)
+                        r, g, b = row[j:j+3]
+                        if r >= 250 and 238 <= g <= 245 and 210 <= b <= 221:
+                            highlights.append(i)
+                    return highlights == [selected]
 
-        await_value(palette_fits, f"all five palette swatches at {width}x{height}")
-        print(f"desktop palette layout: all five swatches fit at {width}x{height}", flush=True)
+                await_value(lambda: palette_fits(0), f"initial palette and highlight at {width}x{height}")
+                for slot in (2, 3, 4, 5, 1):
+                    await_value(lambda: (n := view()) and n["id"] == con and n["focused"],
+                                "test-owned window focus before sending a key")
+                    keyboard.stdin.write(str(slot).encode("ascii"))
+                    keyboard.stdin.flush()
+                    await_value(lambda: palette_fits(slot - 1),
+                                f"only swatch {slot} highlighted at {width}x{height}")
+                print(f"desktop palette layout: five visible swatches and correct selection at {width}x{height}",
+                      flush=True)
+        finally:
+            keyboard.stdin.close()
+            try:
+                status = keyboard.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                keyboard.kill()
+                raise
+        if status:
+            raise RuntimeError("Private virtual keyboard exited unsuccessfully")
 
 
 if __name__ == "__main__":
