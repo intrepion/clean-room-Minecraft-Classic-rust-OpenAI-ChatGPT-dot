@@ -204,6 +204,7 @@ impl Gpu {
         game: &Game,
         selected: usize,
         pause: Option<PauseHud>,
+        save_failed: bool,
     ) -> Result<Option<(u32, u32)>, g::CreateSurfaceError> {
         let frame = match self.surface.get_current_texture() {
             g::CurrentSurfaceTexture::Success(f) | g::CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -297,6 +298,9 @@ impl Gpu {
                     12
                 },
             );
+            if save_failed {
+                pass.draw(0..6, 13..14);
+            }
         }
         self.queue.submit(Some(encoder.finish()));
         window.pre_present_notify();

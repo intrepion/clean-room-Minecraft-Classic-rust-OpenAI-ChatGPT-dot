@@ -334,6 +334,7 @@ struct App {
     input_timing: Option<input_timing::Probe>,
     backup_preview: bool,
     backup_status: BackupStatus,
+    save_failed: bool,
     frames: u32,
     smoke_deadline: Instant,
     error: Option<String>,
@@ -459,7 +460,11 @@ impl App {
         match key {
             KeyCode::Escape => self.pause(),
             KeyCode::Enter if self.paused => self.resume(),
-            KeyCode::F5 => self.persist(),
+            KeyCode::F5 => {
+                let failed = !self.persist();
+                self.dirty |= failed != self.save_failed;
+                self.save_failed = failed;
+            }
             KeyCode::F6 if self.paused => {
                 self.mouse_speed = self.mouse_speed.next();
                 self.dirty = true;
@@ -559,12 +564,14 @@ impl App {
         self.dirty = true;
     }
 
-    fn persist(&self) {
+    fn persist(&self) -> bool {
         if let Some(p) = &self.path
             && let Err(e) = atomic_write(p, &self.game.save())
         {
             eprintln!("Could not save island: {e}");
+            return false;
         }
+        true
     }
     fn stop(&mut self, e: &ActiveEventLoop, message: impl Into<String>) {
         self.error = Some(message.into());
@@ -672,7 +679,7 @@ impl ApplicationHandler for App {
                         mouse_speed: self.mouse_speed as u8,
                         backup_status: self.path.as_ref().map_or(0, |_| self.backup_status as u8),
                     });
-                    match g.draw(&w, &self.game, self.selected, pause) {
+                    match g.draw(&w, &self.game, self.selected, pause, self.save_failed) {
                         Ok(Some(surface)) => {
                             self.frames += 1;
                             #[cfg(feature = "input-timing")]
@@ -904,6 +911,7 @@ fn new_app(game: Game, path: Option<PathBuf>, smoke: bool) -> App {
         input_timing: None,
         backup_preview: false,
         backup_status: BackupStatus::Ready,
+        save_failed: false,
         frames: 0,
         smoke_deadline: now + Duration::from_secs(10),
         error: None,

@@ -65,6 +65,11 @@ so it can publish the complete file without overwriting a save.
 
 ### Move a world between desktop and browser
 
+If a normal desktop **F5** save shows **Save failed**, the island is still
+open. Fix the save destination and press **F5** again to retry. If the
+backup folder is writable, you can also try exporting the open island before
+closing the game.
+
 While playing on desktop, pause with **Esc** and press **F7** to export the
 current island, including unsaved edits. Look for **Backup saved** in the pause
 panel. The new `ochre-reach-*.ocr` file is in the `backups` folder next to
