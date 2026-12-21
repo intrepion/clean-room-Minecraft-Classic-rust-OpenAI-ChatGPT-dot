@@ -134,6 +134,8 @@ int main(int argc, char **argv) {
         case 'd': key(keyboard, KEY_D, 1); break;
         case 'D': key(keyboard, KEY_D, 0); break;
         case 's': key(keyboard, KEY_F5, 1); key(keyboard, KEY_F5, 0); break;
+        case 'h': key(keyboard, KEY_SPACE, 1); break;
+        case 'H': key(keyboard, KEY_SPACE, 0); break;
         case '6': key(keyboard, KEY_F6, 1); key(keyboard, KEY_F6, 0); break;
         case '7': key(keyboard, KEY_F7, 1); key(keyboard, KEY_F7, 0); break;
         case '8': key(keyboard, KEY_F8, 1); key(keyboard, KEY_F8, 0); break;
