@@ -215,6 +215,94 @@ impl Drop for SaveProcess {
     }
 }
 
+fn rejected_startup(args: &[&std::ffi::OsStr]) -> String {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    let mut server = SaveProcess(
+        Command::new(env!("CARGO_BIN_EXE_ochre-server"))
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = server.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "invalid startup failed to exit");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(!status.success());
+    let mut stderr = String::new();
+    server
+        .0
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    assert!(!stderr.contains("save server listening"));
+    stderr
+}
+
+#[test]
+fn invalid_startup_arguments_do_not_create_a_database() {
+    let database = TestDatabase::new();
+    let path = database.path();
+    assert!(rejected_startup(&[]).contains("usage: ochre-server"));
+    for port in ["not-a-port", "65536"] {
+        let error = rejected_startup(&[path.as_os_str(), port.as_ref()]);
+        assert!(error.contains("ParseIntError"), "{error}");
+        assert!(!path.exists());
+    }
+    let error = rejected_startup(&[path.as_os_str(), "0".as_ref(), "extra".as_ref()]);
+    assert!(error.contains("usage: ochre-server"), "{error}");
+    assert!(!path.exists());
+}
+
+#[test]
+fn occupied_port_leaves_existing_and_missing_databases_untouched() {
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let database = TestDatabase::new();
+    let path = database.path();
+
+    let error = rejected_startup(&[path.as_os_str(), port.as_ref()]);
+    assert!(error.contains("AddrInUse"), "{error}");
+    assert!(!path.exists());
+
+    let world = Game::new(42).save();
+    SaveStore::open(&path)
+        .unwrap()
+        .put("island", &world)
+        .unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let error = rejected_startup(&[path.as_os_str(), port.as_ref()]);
+    assert!(error.contains("AddrInUse"), "{error}");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert_eq!(
+        SaveStore::open(&path).unwrap().get("island").unwrap(),
+        Some(world)
+    );
+}
+
+#[test]
+fn unreadable_database_is_never_replaced_on_startup() {
+    let database = TestDatabase::new();
+    let path = database.path();
+    let original = b"not a SQLite database";
+    std::fs::write(&path, original).unwrap();
+
+    let error = rejected_startup(&[path.as_os_str(), "0".as_ref()]);
+    assert!(error.contains("NotADatabase"), "{error}");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+}
+
 #[tokio::test]
 async fn two_slots_survive_a_save_server_process_restart() {
     let database = TestDatabase::new();
