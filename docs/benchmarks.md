@@ -530,3 +530,43 @@ The sub-nanosecond truncation figure represents repeated short-circuit
 checks in a tight loop, not the latency of rejecting a file. The workloads
 do not include file I/O, OS pickers, browser or mobile bindings, terrain mesh
 rebuild, or rendering. No timing threshold is enforced.
+
+### Browser restore confirmation to first draw
+
+Build the normal release WebAssembly and Astro site, then serve the compiled
+site on loopback. From the workspace:
+
+```sh
+cargo build --locked --release --target wasm32-unknown-unknown -p island-browser
+cp target/wasm32-unknown-unknown/release/island_browser.wasm web/public/game.wasm
+npm --prefix web ci
+npm --prefix web run build
+npm --prefix web run preview -- --host 127.0.0.1 --port 4321
+```
+
+In another shell, run these serially with the preview still running:
+
+```sh
+for run in {1..5}; do
+  TEST_URL=http://127.0.0.1:4321/ npm --prefix web run test:smoke -- --restore-draw
+done
+```
+
+The loopback-only harness uses a fresh headless Chromium profile with
+SwiftShader. Each run alternates two valid 55,324-byte snapshots of the
+same terrain with visibly distinct viewpoints. It warms four restores,
+then measures 24. The timer starts at the trusted **Replace world** click
+and stops when the first game-canvas WebGL draw call returns. Each sample
+must upload one mesh, use the incoming camera, and commit every expected
+save byte. The report includes nearest-rank p50 and p95.
+
+This includes validation, local storage, mesh rebuild and upload submission,
+and waiting for the browser's animation callback. It excludes picker
+interaction, file reading before confirmation, GPU completion, and physical
+presentation. The test browser adds small timing hooks; the application
+bundle and dependencies are unchanged. No timing threshold is enforced.
+
+On Dec 20, five fresh Omarchy Linux ARM64 runs (Apple M1 Pro, Chromium
+159.0.8154.112, SwiftShader, 390×740 canvas, app source `8fbaad3`) measured
+16.5–16.7 ms p50 and 17.2–18.1 ms p95 per run. All 120 measured restores
+submitted the expected camera and mesh and saved the exact requested bytes.
