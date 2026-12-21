@@ -41,6 +41,7 @@ struct Replay {
         try testJumpAndEdit()
         try testStorage()
         try testPortableBackup(fixture.broken)
+        try testBackupValidation(saved: fixture.before, incoming: fixture.replaced)
         FileHandle.standardOutput.write(bytes)
     }
 
@@ -208,6 +209,67 @@ struct Replay {
                   try Data(contentsOf: url) == invalid else {
                 throw CheckFailure.unexpectedResult
             }
+        }
+    }
+
+    static func testBackupValidation(saved: Data, incoming: Data) throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(
+            "ochre-import-test-\(UUID().uuidString)", isDirectory: true
+        )
+        try files.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: root) }
+        let save = root.appendingPathComponent("island.save")
+        let selected = root.appendingPathComponent("island.ocr")
+        try saved.write(to: save)
+        try incoming.write(to: selected)
+        let storage = try IslandStorage.open(at: save, seed: 87)
+        storage.session.look(dx: 33, dy: -13)
+        let live = try storage.session.snapshot()
+
+        let candidate = try IslandStorage.readBackupCopy(at: selected)
+        guard saved != incoming, saved != live, live != incoming,
+              try candidate.snapshot() == incoming,
+              try Data(contentsOf: selected) == incoming else {
+            throw CheckFailure.unexpectedResult
+        }
+
+        // The validated candidate owns the selected world; a later picker-file
+        // change cannot swap the world between validation and confirmation.
+        var invalidMagic = incoming
+        invalidMagic[0] ^= 1
+        for invalid in [Data(), Data(incoming.dropLast()), incoming + Data([0]), invalidMagic] {
+            try invalid.write(to: selected)
+            do {
+                _ = try IslandStorage.readBackupCopy(at: selected)
+                throw CheckFailure.unexpectedResult
+            } catch IslandSession.Failure.invalidSnapshot {}
+            guard try Data(contentsOf: selected) == invalid else {
+                throw CheckFailure.unexpectedResult
+            }
+        }
+
+        let alias = root.appendingPathComponent("alias.ocr")
+        try files.createSymbolicLink(at: alias, withDestinationURL: selected)
+        let remote = URL(string: "https://example.invalid/island.ocr")!
+        for nonFile in [root, alias, remote] {
+            do {
+                _ = try IslandStorage.readBackupCopy(at: nonFile)
+                throw CheckFailure.unexpectedResult
+            } catch IslandSession.Failure.invalidSnapshot {}
+        }
+
+        try files.removeItem(at: alias)
+        try files.removeItem(at: selected)
+        do {
+            _ = try IslandStorage.readBackupCopy(at: selected)
+            throw CheckFailure.unexpectedResult
+        } catch is CocoaError {}
+        guard try candidate.snapshot() == incoming,
+              try storage.session.snapshot() == live,
+              try Data(contentsOf: save) == saved,
+              try files.contentsOfDirectory(atPath: root.path) == ["island.save"] else {
+            throw CheckFailure.unexpectedResult
         }
     }
 

@@ -8,11 +8,7 @@ struct IslandStorage {
 
     static func open(at destination: URL, seed: UInt32) throws -> Self {
         do {
-            let file = try FileHandle(forReadingFrom: destination)
-            defer { try? file.close() }
-            let bytes = try readSnapshot(file)
-            return Self(session: try IslandSession(snapshot: bytes), canSave: true,
-                        destination: destination)
+            return Self(session: try readSession(at: destination), canSave: true, destination: destination)
         } catch let error as CocoaError
             where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             return Self(session: try IslandSession(seed: seed), canSave: true,
@@ -23,7 +19,20 @@ struct IslandStorage {
         }
     }
 
-    private static func readSnapshot(_ file: FileHandle) throws -> Data {
+    /// Validates a local copy from the document picker. It never replaces the
+    /// live world or the save slot, and retains no URL or open file afterward.
+    static func readBackupCopy(at copy: URL) throws -> IslandSession {
+        guard copy.isFileURL else { throw IslandSession.Failure.invalidSnapshot }
+        let metadata = try FileManager.default.attributesOfItem(atPath: copy.path)
+        guard metadata[.type] as? FileAttributeType == .typeRegular else {
+            throw IslandSession.Failure.invalidSnapshot
+        }
+        return try readSession(at: copy)
+    }
+
+    private static func readSession(at url: URL) throws -> IslandSession {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
         // One byte beyond the format length lets the Rust bridge reject trailing data.
         let limit = IslandSession.snapshotSize + 1
         var bytes = Data()
@@ -34,7 +43,7 @@ struct IslandStorage {
             }
             bytes.append(chunk)
         }
-        return bytes
+        return try IslandSession(snapshot: bytes)
     }
 
     @discardableResult
