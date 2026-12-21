@@ -8,15 +8,17 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {captureScene,differences} from './visual-reference.mjs';
 import {launchChromium} from './chromium-launch.mjs';
 import {serveOfflineUpdate} from './offline-update-fixture.mjs';
+import {benchmarkRestoreDraw,instrumentRestoreDraw} from './restore-draw-bench.mjs';
 
 const pacing=process.argv.includes('--draw-pacing');
+const restoreDraw=process.argv.includes('--restore-draw');
 const visual=process.argv.includes('--visual-reference');
 const printReference=process.argv.includes('--print-visual-reference');
 const desktop=process.argv.includes('--desktop-controls');
 const background=process.argv.includes('--touch-background');
 const landscape=process.argv.includes('--touch-landscape');
-const specialized=[pacing,visual,printReference,desktop,background,landscape].some(Boolean);
-if([pacing,visual,printReference,desktop,background,landscape].filter(Boolean).length>1) throw new Error('Select one specialized browser check');
+const specialized=[pacing,restoreDraw,visual,printReference,desktop,background,landscape].some(Boolean);
+if([pacing,restoreDraw,visual,printReference,desktop,background,landscape].filter(Boolean).length>1) throw new Error('Select one specialized browser check');
 const nativePath=process.env.TEST_NATIVE_BACKUP;
 if(nativePath && specialized) throw new Error('Choose native backup or a specialized browser mode');
 const cutover=process.argv.includes('--offline-update');
@@ -107,6 +109,7 @@ try {
         window.pacingFinger=[event.pointerId,event.clientX,event.clientY];
     },true);
   `});
+  else if(restoreDraw) await send('Page.addScriptToEvaluateOnNewDocument',{source:`(${instrumentRestoreDraw.toString()})()`});
   else await send('Page.addScriptToEvaluateOnNewDocument',{source:`
     window.ochreTestSounds=0;
     const start=AudioBufferSourceNode.prototype.start;
@@ -163,7 +166,12 @@ try {
     await retry(playing,'Tapping the menu button did not resume touch play');
   }
   const moved=(a,b)=>a[0]!==b[0] || a[1]!==b[1];
-  if(landscape){
+  if(restoreDraw){
+    downloads=await mkdtemp(join(tmpdir(),'ochre-restore-draw-'));
+    const report=await benchmarkRestoreDraw({send,evaluate,tap,retry,fixtureDir:downloads});
+    assert.deepEqual(failures,[]);
+    console.log(JSON.stringify(report));
+  }else if(landscape){
     assert.equal(await evaluate("matchMedia('(pointer: coarse)').matches"),true);
     const targets=async selectors=>evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selectors)}),button=>{
       const {left,top,right,bottom,width,height}=button.getBoundingClientRect();
