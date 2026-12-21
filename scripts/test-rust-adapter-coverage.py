@@ -27,6 +27,19 @@ class DesktopCoverageChecks(unittest.TestCase):
             "additional_covered_lines": {"gpu.rs": 1, "main.rs": 1},
         })
 
+    def test_interactive_profiles_require_all_exact_clean_exit_pids(self):
+        check = HELPER["verify_focus_profiles"]
+        output = "desktop coverage closed game PIDs: 21 22 23\n"
+        profiles = [Path(f"focus-{pid}.profraw") for pid in (21, 22, 23)]
+        check(output, profiles)
+        for invalid in ([*profiles[:2]], [*profiles[:2], Path("focus-24.profraw")],
+                        [*profiles, Path("focus-24.profraw")]):
+            with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
+                check(output, invalid)
+        for invalid in ("", output * 2, output.replace("22", "21")):
+            with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
+                check(invalid, profiles)
+
     def test_filters_non_desktop_lines_and_accepts_duplicate_counters(self):
         root = HELPER["ROOT"]
         samples = (

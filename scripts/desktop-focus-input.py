@@ -368,6 +368,7 @@ def main(mode, game, socket, work):
                                if n["id"] == node and n.get("focused")), None), "test window focus")
 
     processes = []
+    closed_game_pids = []
     position = None
     save = work / "data/Ochre Reach/island.save"
 
@@ -435,6 +436,7 @@ def main(mode, game, socket, work):
                 raise RuntimeError("Could not close test-owned game window")
             if app.wait(timeout=5):
                 raise RuntimeError("Game did not exit successfully after window close")
+            closed_game_pids.append(app.pid)
 
         timing_flags = {"timing": "--input-timing", "hardware-timing": "--hardware-gl-input-timing"}
         game_env = {k: v for k, v in os.environ.items() if k != "WAYLAND_DEBUG"}
@@ -853,6 +855,8 @@ def main(mode, game, socket, work):
         close_game(app)
         finish_keyboard()
         print("desktop keyboard building: all five keys placed their exact material; the final edit survived reopening")
+        if os.environ.get("OCHRE_DESKTOP_COVERAGE") == "1":
+            print("desktop coverage closed game PIDs:", *closed_game_pids)
     finally:
         for proc in reversed(processes):
             if proc.poll() is None:

@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -105,11 +106,43 @@ def desktop_smoke_profiles(work, env, binary, *, label, options, expected):
     return profiles
 
 
-def report(work, desktop_smoke=False, desktop_resize=False):
+def verify_focus_profiles(output, profiles):
+    receipts = re.findall(r"^desktop coverage closed game PIDs: ([1-9]\d*) ([1-9]\d*) ([1-9]\d*)$",
+                          output, flags=re.MULTILINE)
+    if len(receipts) != 1 or len(set(receipts[0])) != 3:
+        raise RuntimeError("Expected three distinct cleanly exited game processes")
+    expected = {f"focus-{pid}.profraw" for pid in receipts[0]}
+    if len(profiles) != len(expected) or {path.name for path in profiles} != expected:
+        raise RuntimeError("Interactive coverage profiles did not match the three game processes")
+
+
+def focus_profiles(work, env, binary):
+    # %p lets us match profiles to the exact games, not the compositor or helpers.
+    probe_env = {**env, "LLVM_PROFILE_FILE": str(work / "focus-%p.profraw"),
+                 "OCHRE_DESKTOP_COVERAGE": "1"}
+    output = checked([ROOT / "scripts" / "smoke-desktop-linux.sh", "--focus-input", binary],
+                     env=probe_env)
+    markers = (
+        "desktop focus input: movement, focus pause, held-key clearing, fresh movement passed",
+        "desktop keyboard building: all five keys placed their exact material; the final edit survived reopening",
+    )
+    if any(output.splitlines().count(marker) != 1 for marker in markers):
+        raise RuntimeError("Interactive desktop verification did not finish")
+    profiles = sorted(work.glob("focus-*.profraw"))
+    verify_focus_profiles(output, profiles)
+    return profiles
+
+
+def report(work, desktop_smoke=False, desktop_resize=False, desktop_input=False):
+    desktop_resize = desktop_resize or desktop_input
     if desktop_smoke or desktop_resize:
-        tools = ("sway", "swaymsg", "timeout", "jq") if desktop_resize else ("sway", "swaymsg", "timeout")
-        if sys.platform != "linux" or not all(shutil.which(tool) for tool in tools):
-            raise RuntimeError(f"Desktop smoke coverage requires Linux and {', '.join(tools)}")
+        required = ["sway", "swaymsg", "timeout"]
+        if desktop_resize:
+            required.append("jq")
+        if desktop_input:
+            required.extend(("foot", "cc", "pkg-config"))
+        if sys.platform != "linux" or not all(shutil.which(tool) for tool in required):
+            raise RuntimeError(f"Desktop smoke coverage requires Linux and {', '.join(required)}")
     sysroot = Path(checked(["rustc", "--print", "sysroot"]).strip())
     rust = checked(["rustc", "-vV"]).splitlines()
     host = next(line.removeprefix("host: ") for line in rust if line.startswith("host: "))
@@ -185,6 +218,17 @@ def report(work, desktop_smoke=False, desktop_resize=False):
                 "scope": "LCOV source-line union; private Linux software GL, first frame and two resizes",
                 **combine_desktop_lines(union_line_hits(unit, smoke), resize),
             }
+        if desktop_input:
+            interactive = desktop_lcov(export_coverage(
+                work / "focus.profdata", profdata, cov, focus_profiles(work, env, binary),
+                [binary], ["-format=lcov"]))
+            if not interactive:
+                raise RuntimeError("No authored desktop interactive coverage")
+            results["desktop_tests_plus_first_frame_resize_and_input"] = {
+                "scope": "LCOV source-line union; private Linux software GL and virtual keyboard",
+                "interactive_game_processes": 3,
+                **combine_desktop_lines(union_line_hits(unit, smoke, resize), interactive),
+            }
     return results
 
 
@@ -195,7 +239,9 @@ if __name__ == "__main__":
                         help="also measure a private Linux software-GL first frame")
     parser.add_argument("--desktop-resize", action="store_true",
                         help="include the first-frame report plus a private two-size redraw run (requires jq)")
+    parser.add_argument("--desktop-input", action="store_true",
+                        help="include startup, resize, and a private focus/build/reopen run")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="ochre-adapter-cov-") as folder:
         print(json.dumps(report(Path(folder), desktop_smoke=args.desktop_smoke,
-                                desktop_resize=args.desktop_resize), indent=2))
+                                desktop_resize=args.desktop_resize, desktop_input=args.desktop_input), indent=2))
