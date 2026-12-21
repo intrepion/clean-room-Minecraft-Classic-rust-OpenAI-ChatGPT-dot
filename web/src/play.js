@@ -170,13 +170,18 @@ export async function boot(root) {
     catch { /* The current session still uses the new speed. */ }
   });
   const coarse=matchMedia('(pointer: coarse)').matches;
-  const keys=new Set();
+  const keys=new Set(), buttonHolds=new Map();
+  const moving=key=>keys.has(key)||!!buttonHolds.get(key)?.size;
+  function clearMovement(){
+    keys.clear();
+    for(const held of buttonHolds.values())held.clear();
+  }
   let active=false, block=1, previous=0, lag=0, count=0, seen=-1, scheduled=0, dirty=true, jump=false;
   function setPlaying(value){
     active=value&&!!uniforms;
     root.toggleAttribute('data-playing',active);
     q('#intro').hidden=active;
-    if (!active) {keys.clear();previous=0;lag=0;pendingLookX=pendingLookY=0;jump=false;touch=null;}
+    if (!active) {clearMovement();previous=0;lag=0;pendingLookX=pendingLookY=0;jump=false;touch=null;}
     queue();
   }
   function select(value){
@@ -194,7 +199,7 @@ export async function boot(root) {
     if (active) {
       lag=Math.min(lag+(previous? now-previous:0),fixedStep*5);
       for(;lag>=fixedStep;lag-=fixedStep){
-        const x=+keys.has('KeyD')-+keys.has('KeyA'),z=+keys.has('KeyW')-+keys.has('KeyS');
+        const x=+moving('KeyD')-+moving('KeyA'),z=+moving('KeyW')-+moving('KeyS');
         const turnX=Math.trunc(pendingLookX),turnY=Math.trunc(pendingLookY);
         pendingLookX-=turnX;pendingLookY-=turnY;
         const lookX=turnX+keyboardLookStep*(+keys.has('ArrowRight')-+keys.has('ArrowLeft'));
@@ -383,7 +388,7 @@ export async function boot(root) {
     if(e.code==='Escape'&&coarse)setPlaying(false);
   });
   window.addEventListener('keyup',e=>keys.delete(e.code));
-  window.addEventListener('blur',()=>{keys.clear(); pendingLookX=pendingLookY=0;jump=false;});
+  window.addEventListener('blur',()=>{clearMovement(); pendingLookX=pendingLookY=0;jump=false;});
   document.addEventListener('visibilitychange',()=>{
     previous=0;lag=0;
     if(document.hidden){
@@ -414,12 +419,14 @@ export async function boot(root) {
   });
   for(const evt of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(evt,e=>{if(e.pointerId===touch)touch=null;});
   for(const button of root.querySelectorAll('[data-key]')){
+    const key=button.dataset.key, held=new Set();
+    if(key!=='Space')buttonHolds.set(key,held);
     button.addEventListener('pointerdown',e=>{
       if(!active)return;
       button.setPointerCapture(e.pointerId);
-      if(button.dataset.key==='Space')jump=true;else keys.add(button.dataset.key);
+      if(key==='Space')jump=true;else held.add(e.pointerId);
     });
-    for(const evt of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(evt,()=>keys.delete(button.dataset.key));
+    for(const evt of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(evt,e=>held.delete(e.pointerId));
   }
   for(const b of root.querySelectorAll('[data-edit]'))b.addEventListener('click',()=>edit(+b.dataset.edit));
   window.addEventListener('resize',()=>{dirty=true;queue();});
