@@ -191,6 +191,20 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
             showStorageNotice("Restore is unavailable while the existing save is unreadable.")
             return
         }
+        #if OCHRE_IOS_RESTORE_PROBE && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--restore-confirmation-fixture") {
+            // The probe uses only a known file seeded inside its disposable app.
+            // The standard simulator and device builds do not include this path.
+            let copy = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+                .appendingPathComponent("tmp", isDirectory: true)
+                .appendingPathComponent("ochre-restore-fixture.ocr")
+            let candidate = try? IslandStorage.readBackupCopy(at: copy)
+            restoreInProgress = true
+            stopNavigation()
+            confirmBackup(candidate)
+            return
+        }
+        #endif
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = false

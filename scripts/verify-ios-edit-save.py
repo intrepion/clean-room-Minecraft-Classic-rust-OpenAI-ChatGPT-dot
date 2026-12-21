@@ -1,5 +1,6 @@
 """Tap the production buttons in a disposable simulator and compare exact saves."""
 import json
+import os
 import pathlib
 import plistlib
 import shutil
@@ -64,7 +65,12 @@ def describe_save(actual, expected):
             f"found {actual[offset]}, expected {expected[offset]}")
 
 
-def poll_save(phone, initial_path, expected, fixture_before, phase):
+def revision_of(fd):
+    stat = os.fstat(fd)
+    return stat.st_ino, stat.st_mtime_ns
+
+
+def poll_save(phone, initial_path, expected, fixture_before, phase, *, after_revision=None):
     target = expected.read_bytes()
     save = save_location(phone)
     changed_container = save != initial_path
@@ -74,13 +80,17 @@ def poll_save(phone, initial_path, expected, fixture_before, phase):
         try:
             with save.open("rb") as data:
                 actual = data.read(len(target) + 1)
-            if actual == target:
+                revision = revision_of(data.fileno()) if after_revision is not None else None
+            if actual == target and (after_revision is None or revision != after_revision):
                 print(f"{phase}: all {len(target)} save bytes matched", flush=True)
                 return save
         except FileNotFoundError:
             pass
         time.sleep(0.25)
-    detail = "matches the untouched starting fixture" if actual == fixture_before else describe_save(actual, target)
+    if actual == target and after_revision is not None:
+        detail = "matching bytes were already on disk; no fresh autosave observed"
+    else:
+        detail = "matches the untouched starting fixture" if actual == fixture_before else describe_save(actual, target)
     raise RuntimeError(f"{phase}: {detail} (data container changed: {changed_container})")
 
 
@@ -100,11 +110,43 @@ def remove_phone(phone):
     sim("delete", phone, timeout=30)
 
 
-def verify(app):
+def verify_restore_confirmation(phone, test_run, root, save, fixtures, before):
+    fixture = save.parents[len(SAVE_PATH.parts) - 1] / "tmp/ochre-restore-fixture.ocr"
+    fixture.parent.mkdir(exist_ok=True)
+    expected = fixtures / "replaced.save"
+    incoming = expected.read_bytes()
+    broken = (fixtures / "broken.save").read_bytes()
+    if len({before, broken, incoming}) != 3:
+        raise RuntimeError("Restore probe requires three distinct worlds")
+    with fixture.open("xb") as output:
+        output.write(incoming)
+
+    run_phase(phone, test_run, root, "testCancelRestoreKeepsLiveEdit")
+    save = poll_save(phone, save, fixtures / "broken.save", before, "Cancel preserved unsaved edit")
+    sim("terminate", phone, BUNDLE, check=False)
+
+    run_phase(phone, test_run, root, "testConfirmRestoreReplacesIsland")
+    save = poll_save(phone, save, expected, before, "Replace installed the selected world")
+    sim("terminate", phone, BUNDLE, check=False)
+    with save.open("rb") as source:
+        before_relaunch = revision_of(source.fileno())
+
+    run_phase(phone, test_run, root, "testRelaunchRestoredIsland")
+    poll_save(phone, save, expected, before, "Relaunch autosaved the restored world",
+              after_revision=before_relaunch)
+    if fixture.read_bytes() != incoming:
+        raise RuntimeError("The selected fixture was modified")
+    print("Restore probe: all three states checked, input fixture unchanged; Files provider not exercised.",
+          flush=True)
+
+
+def verify(app, restore_confirmation=False):
     info = plistlib.loads((app / "Info.plist").read_bytes())
     binary = info.get("CFBundleExecutable")
     if info.get("CFBundleIdentifier") != BUNDLE or binary != "OchreReach":
         raise RuntimeError("Supply the Ochre Reach simulator bundle")
+    if (info.get("OchreRestoreProbe") is True) != restore_confirmation:
+        raise RuntimeError("Match --restore-confirmation to an OCHRE_IOS_RESTORE_PROBE=1 build")
     catalog = json.loads(sim("list", "runtimes", "-j", capture=True, timeout=75).stdout)
     runtime, device = pick_device(catalog)
     with tempfile.TemporaryDirectory(prefix="ochre-ios-lifecycle-") as folder:
@@ -134,14 +176,17 @@ def verify(app):
             with save.open("xb") as output:
                 output.write(before)
 
-            print("Seeded the exact fixture; starting Break and Home", flush=True)
-            run_phase(phone, test_run, root, "testBreakAndBackground")
-            save = poll_save(phone, save, fixtures / "broken.save", before, "Break then Home")
-            # XCTest may terminate the target itself during teardown.
-            sim("terminate", phone, BUNDLE, check=False)
+            if restore_confirmation:
+                verify_restore_confirmation(phone, test_run, root, save, fixtures, before)
+            else:
+                print("Seeded the exact fixture; starting Break and Home", flush=True)
+                run_phase(phone, test_run, root, "testBreakAndBackground")
+                save = poll_save(phone, save, fixtures / "broken.save", before, "Break then Home")
+                # XCTest may terminate the target itself during teardown.
+                sim("terminate", phone, BUNDLE, check=False)
 
-            run_phase(phone, test_run, root, "testPlaceAfterRelaunch")
-            poll_save(phone, save, fixtures / "replaced.save", before, "Relaunch, Place then Home")
+                run_phase(phone, test_run, root, "testPlaceAfterRelaunch")
+                poll_save(phone, save, fixtures / "replaced.save", before, "Relaunch, Place then Home")
             failed = False
         finally:
             try:
@@ -153,6 +198,11 @@ def verify(app):
 
 
 if __name__ == "__main__":
-    if sys.platform != "darwin" or len(sys.argv) != 2:
-        sys.exit("Usage on macOS: python3 scripts/verify-ios-edit-save.py path/to/OchreReach.app")
-    verify(pathlib.Path(sys.argv[1]).resolve(strict=True))
+    args = sys.argv[1:]
+    restore_confirmation = args[:1] == ["--restore-confirmation"]
+    if restore_confirmation:
+        args = args[1:]
+    if sys.platform != "darwin" or len(args) != 1:
+        sys.exit("Usage on macOS: python3 scripts/verify-ios-edit-save.py "
+                 "[--restore-confirmation] path/to/OchreReach.app")
+    verify(pathlib.Path(args[0]).resolve(strict=True), restore_confirmation)

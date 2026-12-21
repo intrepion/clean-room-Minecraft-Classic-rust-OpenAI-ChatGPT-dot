@@ -12,6 +12,11 @@ on:
       - 'scripts/ios_simulator.py'
       - '.github/workflows/ios-edit-lifecycle.yml'
   workflow_dispatch:
+    inputs:
+      restore_confirmation:
+        description: Run the optional iOS restore confirmation probe without the Files provider
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -31,6 +36,12 @@ jobs:
             *) exit 1 ;;
           esac
       - name: Link the simulator application
+        env:
+          OCHRE_IOS_RESTORE_PROBE: ${{ inputs.restore_confirmation && '1' || '0' }}
         run: ./scripts/build-ios-simulator.sh "$RUNNER_TEMP/OchreReach.app"
       - name: Verify edit persistence across app lifecycle
+        if: ${{ !inputs.restore_confirmation }}
         run: python3 scripts/verify-ios-edit-save.py "$RUNNER_TEMP/OchreReach.app"
+      - name: Probe restore confirmation without Files
+        if: ${{ inputs.restore_confirmation }}
+        run: python3 scripts/verify-ios-edit-save.py --restore-confirmation "$RUNNER_TEMP/OchreReach.app"

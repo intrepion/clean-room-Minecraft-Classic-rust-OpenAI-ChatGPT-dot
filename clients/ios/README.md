@@ -97,3 +97,21 @@ The Xcode test project builds a placeholder only to generate the XCTest
 runner; the script tests the supplied game bundle, not the placeholder.
 Temporary saves and test results are discarded. This is separate from the
 first-frame check and does not measure performance.
+
+
+### Optional restore confirmation probe
+
+On a Mac with an installed iPhone simulator runtime, build a separate probe
+bundle and run the restore check in a disposable simulator:
+
+```sh
+OCHRE_IOS_RESTORE_PROBE=1 ./scripts/build-ios-simulator.sh /tmp/OchreReachRestore.app
+python3 scripts/verify-ios-edit-save.py --restore-confirmation /tmp/OchreReachRestore.app
+```
+
+The probe starts with a saved island, breaks one block without saving,
+and checks that canceling the replacement keeps that edit. It then confirms
+a distinct backup and checks every save byte after a fresh launch. It uses
+a fixture instead of selecting a file in Files. The fixture hook is compiled
+only into explicitly opted-in simulator builds; normal CI and device builds
+do not include it.
