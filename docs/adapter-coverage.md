@@ -163,3 +163,17 @@ busy error without changing its slot, then retries after the first
 write completes. On Omarchy ARM64 (source `3cf7e11` plus the test, Rust
 1.100.1, Dec 20 PST), this reached one additional authored server line:
 136/168 (80.95%). The test is not a network load benchmark.
+
+
+## Optional save-server mutation checks
+
+```sh
+RUSTUP_TOOLCHAIN=1.100.1 python3 -B scripts/check-save-mutations.py
+```
+
+The report builds committed Cargo sources in a disposable copy, then
+introduces one deliberate mistake at a time. On Omarchy ARM64 all three
+were detected: an ignored slot update, a wrong response when the store
+is busy, and early slot release when the caller stops waiting. A failed
+build or missing named test is not counted. This is a targeted check,
+not a percentage of all possible regressions or a CI threshold.
