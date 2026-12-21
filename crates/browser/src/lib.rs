@@ -150,6 +150,82 @@ pub extern "C" fn load_save(len: usize) -> i32 {
 mod tests {
     use super::*;
 
+    fn snapshot_bytes() -> Vec<u8> {
+        assert!(!save_ptr().is_null());
+        assert_eq!(save_len(), SAVE_BYTES);
+        with(|h| h.save.clone())
+    }
+
+    fn mesh_vertices() -> Vec<f32> {
+        assert!(mesh_len() > 0);
+        with(|h| h.mesh.clone())
+    }
+
+    #[test]
+    fn all_five_palette_ids_place_the_named_material_and_invalidate_the_mesh() {
+        for (id, material) in [
+            (1, Block::Ochre),
+            (2, Block::Clay),
+            (3, Block::Chalk),
+            (4, Block::Timber),
+            (5, Block::Teal),
+        ] {
+            game_reset(87);
+            game_look(0, 500);
+            let mut expected = Game::new(87);
+            expected.look(0, 500);
+            assert!(expected.edit(Edit::Break));
+            assert_eq!(game_edit(0, 0), 1);
+            assert_eq!(snapshot_bytes(), expected.save());
+
+            let before_mesh = mesh_vertices();
+            let revision = mesh_revision();
+            assert!(expected.edit(Edit::Place(material)));
+            assert_eq!(game_edit(1, id), 1, "palette ID {id}");
+            assert_eq!(snapshot_bytes(), expected.save(), "palette ID {id}");
+            assert_eq!(mesh_revision(), revision.wrapping_add(1));
+            let mut vertices = vec![];
+            expected.mesh(&mut vertices);
+            assert_ne!(before_mesh, vertices);
+            assert_eq!(mesh_vertices(), vertices, "palette ID {id}");
+        }
+    }
+
+    #[test]
+    fn rejected_changes_keep_the_snapshot_and_mesh_until_a_valid_restore() {
+        game_reset(87);
+        game_look(0, -500); // Clear sky, not a target.
+        let before = snapshot_bytes();
+        let before_mesh = mesh_vertices();
+        let revision = mesh_revision();
+        assert_eq!(game_edit(0, 0), 0);
+        assert_eq!(game_edit(1, 1), 0);
+        assert_eq!(game_edit(1, 7), 0);
+
+        let other = Game::new(9);
+        let other_save = other.save();
+        with(|h| {
+            h.incoming.copy_from_slice(&other_save);
+            h.incoming[0] = 0;
+        });
+        assert_eq!(load_save(SAVE_BYTES), 0);
+        with(|h| h.incoming.copy_from_slice(&other_save));
+        assert_eq!(load_save(SAVE_BYTES - 1), 0);
+        assert_eq!(load_save(SAVE_BYTES + 1), 0);
+        assert_eq!(snapshot_bytes(), before);
+        assert_eq!(mesh_revision(), revision);
+        assert_eq!(mesh_vertices(), before_mesh);
+
+        assert_ne!(other_save, before);
+        assert_eq!(load_save(SAVE_BYTES), 1);
+        assert_eq!(snapshot_bytes(), other_save);
+        assert_eq!(mesh_revision(), revision.wrapping_add(1));
+        let mut vertices = vec![];
+        other.mesh(&mut vertices);
+        assert_ne!(vertices, before_mesh);
+        assert_eq!(mesh_vertices(), vertices);
+    }
+
     #[test]
     fn checking_a_candidate_does_not_replace_the_world() {
         game_reset(87);
