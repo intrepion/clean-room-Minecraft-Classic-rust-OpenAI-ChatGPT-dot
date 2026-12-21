@@ -30,6 +30,17 @@ internal class IslandStorage private constructor(
         return true
     }
 
+    /**
+     * Commit a validated, separate session after confirmation. Ownership moves
+     * to the returned storage only on success; the previous session stays live.
+     */
+    fun restoreConfirmed(candidate: IslandSession): IslandStorage? {
+        if (!canSave) return null
+        val replacement = IslandStorage(file, candidate, true)
+        check(replacement.save())
+        return replacement
+    }
+
     override fun close() = island.close()
 
     companion object {
@@ -43,16 +54,7 @@ internal class IslandStorage private constructor(
                 return IslandStorage(file, IslandSession.new(seed), false)
             }
             val restored = try {
-                input.use { stream ->
-                    val bytes = ByteArray(IslandSession.snapshotSize())
-                    var read = 0
-                    while (read < bytes.size) {
-                        val count = stream.read(bytes, read, bytes.size - read)
-                        if (count <= 0) return@use null
-                        read += count
-                    }
-                    if (stream.read() != -1) null else IslandSession.restore(bytes)
-                }
+                IslandSession.restore(readIslandBackup { input })
             } catch (_: IllegalArgumentException) {
                 null
             } catch (_: IOException) {

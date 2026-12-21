@@ -1,6 +1,8 @@
 package com.intrepion.ochrereach
 
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.ByteBuffer
@@ -236,8 +238,102 @@ private fun checkPortableBackup() {
     }
 }
 
+private fun checkBackupRestoreStorage() {
+    val directory = Files.createTempDirectory("ochre-restore-test")
+    val save = directory.resolve("island.save")
+    val backup = directory.resolve("incoming.ocr")
+    try {
+        IslandStorage.open(save, 20261219).use { current ->
+            current.island.look(0, 60)
+            check(current.save())
+            val before = Files.readAllBytes(save)
+            check(current.island.edit(IslandSession.Edit.BREAK))
+            val unsaved = current.island.snapshot()
+            val incoming = IslandSession.restore(unsaved).use {
+                check(it.edit(IslandSession.Edit.TIMBER))
+                it.snapshot()
+            }
+            check(!incoming.contentEquals(unsaved) && !incoming.contentEquals(before))
+            Files.write(backup, incoming)
+            var closed = false
+            val loaded = readIslandBackup {
+                object : ByteArrayInputStream(Files.readAllBytes(backup)) {
+                    override fun read(out: ByteArray, off: Int, len: Int): Int =
+                        super.read(out, off, minOf(len, 11))
+                    override fun close() { closed = true }
+                }
+            }
+            check(closed && loaded.contentEquals(incoming))
+            IslandSession.restore(loaded).use { validated ->
+                check(validated.snapshot().contentEquals(incoming))
+                check(current.island.snapshot().contentEquals(unsaved))
+                check(Files.readAllBytes(save).contentEquals(before))
+            }
+
+            for (malformed in listOf(byteArrayOf(), incoming.copyOf(incoming.size - 1), incoming + 0.toByte())) {
+                check(runCatching { readIslandBackup { ByteArrayInputStream(malformed) } }
+                    .exceptionOrNull() is IllegalArgumentException)
+            }
+            val badMagic = incoming.copyOf().apply { this[0] = 0 }
+            check(runCatching { IslandSession.restore(readIslandBackup { ByteArrayInputStream(badMagic) }) }
+                .exceptionOrNull() is IllegalArgumentException)
+            check(runCatching { readIslandBackup { null } }.exceptionOrNull() is IOException)
+            var badClosed = false
+            val unreadable = object : InputStream() {
+                override fun read(): Int = throw IOException("read failed")
+                override fun close() { badClosed = true }
+            }
+            check(runCatching { readIslandBackup { unreadable } }.exceptionOrNull() is IOException)
+            check(badClosed && current.island.snapshot().contentEquals(unsaved))
+            check(Files.readAllBytes(save).contentEquals(before))
+
+            val candidate = IslandSession.restore(readIslandBackup { Files.newInputStream(backup) })
+            val restored = try {
+                checkNotNull(current.restoreConfirmed(candidate))
+            } catch (failure: Throwable) {
+                candidate.close()
+                throw failure
+            }
+            restored.use {
+                check(it.island.snapshot().contentEquals(incoming))
+                check(current.island.snapshot().contentEquals(unsaved))
+            }
+            IslandStorage.open(save, 87).use { check(it.island.snapshot().contentEquals(incoming)) }
+            check(Files.readAllBytes(backup).contentEquals(incoming))
+
+            val corrupt = byteArrayOf(1, 2, 3)
+            Files.write(save, corrupt)
+            IslandStorage.open(save, 87).use { protected ->
+                IslandSession.restore(incoming).use { check(protected.restoreConfirmed(it) == null) }
+                check(Files.readAllBytes(save).contentEquals(corrupt))
+            }
+
+            val blocked = directory.resolve("blocked.save")
+            IslandStorage.open(blocked, 87).use { blockedStorage ->
+                val old = blockedStorage.island.snapshot()
+                Files.createDirectory(blocked)
+                try {
+                    IslandSession.restore(incoming).use {
+                        check(runCatching { blockedStorage.restoreConfirmed(it) }.exceptionOrNull() is IOException)
+                    }
+                    check(blockedStorage.island.snapshot().contentEquals(old))
+                    check(Files.isDirectory(blocked))
+                } finally {
+                    Files.delete(blocked)
+                }
+            }
+            Files.list(directory).use { check(it.count() == 2L) }
+        }
+    } finally {
+        Files.deleteIfExists(backup)
+        Files.deleteIfExists(save)
+        Files.delete(directory)
+    }
+}
+
 fun main() {
     checkPortableBackup()
+    checkBackupRestoreStorage()
     checkLocalStorage()
     checkJumpAndEdits()
     checkTouchNavigation()
