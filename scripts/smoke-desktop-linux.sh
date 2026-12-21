@@ -34,7 +34,7 @@ elif [[ ${1:-} == --mouse-sensitivity ]]; then
 elif [[ ${1:-} == --live-backup ]]; then
   pause_mode=live-backup
   shift
-  for tool in cc pkg-config python3; do
+  for tool in cc pkg-config python3 grim; do
     command -v "$tool" >/dev/null || { echo "Live backup check requires $tool." >&2; exit 2; }
   done
 elif [[ ${1:-} == --save-lifecycle ]]; then

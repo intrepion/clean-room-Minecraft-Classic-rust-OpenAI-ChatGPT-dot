@@ -438,45 +438,62 @@ def main(mode, game, socket, work):
 
         timing_flags = {"timing": "--input-timing", "hardware-timing": "--hardware-gl-input-timing"}
         game_env = {k: v for k, v in os.environ.items() if k != "WAYLAND_DEBUG"}
+        def fullscreen_game(*args):
+            app, node = open_game(*args, env=game_env)
+            if not all(r["success"] for r in sway(f"[con_id={node}] fullscreen enable")):
+                raise RuntimeError("Could not fullscreen the test game on the private output")
+            expect_fullscreen(app, node)
+            return app, node
+
+        def expect_fullscreen(app, node):
+            if exact_window(app.pid, "Ochre Reach | ") != node:
+                raise RuntimeError("The original test window is no longer present")
+            wait_for(lambda: any(n["id"] == node and n.get("focused")
+                                 and n["rect"] == {"x": 0, "y": 0, "width": 1280, "height": 720}
+                                 for n in views(sway("-t", "get_tree"))) or None, "exact fullscreen test window")
+
+        def read_label(app, node, left, top, columns):
+            # Read only the 5x5 lettering at 2x from the verified private window.
+            expect_fullscreen(app, node)
+            width = columns * 12
+            ppm = subprocess.check_output(["grim", "-s", "1", "-g", f"{left},{top} {width}x10",
+                                           "-t", "ppm", "-"], timeout=3)
+            header = re.match(rb"P6\s+" + str(width).encode() + rb"\s+10\s+255\n", ppm)
+            if not header or len(ppm) - header.end() != width * 10 * 3:
+                raise RuntimeError("Unexpected private pause-label crop")
+            glyphs = []
+            for column in range(columns):
+                mask = 0
+                for y in range(5):
+                    for x in range(5):
+                        offset = header.end() + ((2*y+1)*width + column*12 + 2*x+1)*3
+                        red, green, blue = ppm[offset:offset+3]
+                        mask = (mask << 1) | int(red >= 190 and green >= 130 and blue >= 100)
+                glyphs.append(mask)
+            return tuple(glyphs)
+
+        # Independent expected raster of the labels, not read from the executable.
+        glyphs = dict(zip(" ABCDEFIKLMNOPRSTUVW7", [
+            0, 0x0e8fe31, 0x1e8fa3e, 0x0f8420f, 0x1e8c63e, 0x1f87a1f, 0x1f87a10,
+            0x1151084, 0x12a6292, 0x108421f, 0x11dd631, 0x11cd671, 0x0e8c62e,
+            0x1e8fa10, 0x1e8fa51, 0x0f8383e, 0x1f21084, 0x118c62e, 0x118c544, 0x118d771,
+            0x1f08884,
+        ], strict=True))
+
+        def label_mask(label, columns):
+            return tuple(glyphs[char] for char in label.ljust(columns))
+
+        def expect_label(app, node, label, left, top, columns):
+            expected = label_mask(label, columns)
+            wait_for(lambda: (read_label(app, node, left, top, columns) == expected) or None,
+                     f"rendered {label or 'empty'} pause label")
+
         if mode == "mouse-sensitivity":
-            def fullscreen_app():
-                app, node = open_game(env=game_env)
-                if not all(r["success"] for r in sway(f"[con_id={node}] fullscreen enable")):
-                    raise RuntimeError("Could not fullscreen the test game on the private output")
-                wait_for(lambda: any(n["id"] == node and n.get("focused")
-                                     and n["rect"] == {"x": 0, "y": 0, "width": 1280, "height": 720}
-                                     for n in views(sway("-t", "get_tree"))) or None, "exact fullscreen test window")
-                return app
-
-            def speed_pixels():
-                # Six 5x5 glyphs with 1px spacing, drawn at 2x. Read only this
-                # row of the exact, test-owned fullscreen window into memory.
-                ppm = subprocess.check_output(["grim", "-s", "1", "-g", "658,390 72x10",
-                                               "-t", "ppm", "-"], timeout=3)
-                header = re.match(rb"P6\s+72\s+10\s+255\n", ppm)
-                if not header or len(ppm) - header.end() != 72 * 10 * 3:
-                    raise RuntimeError("Unexpected private mouse-sensitivity crop")
-                glyphs = []
-                for column in range(6):
-                    mask = 0
-                    for y in range(5):
-                        for x in range(5):
-                            offset = header.end() + ((2*y+1)*72 + column*12 + 2*x+1)*3
-                            red, green, blue = ppm[offset:offset+3]
-                            mask = (mask << 1) | int(min(red, green, blue) >= 190)
-                    glyphs.append(mask)
-                return tuple(glyphs)
-
-            # Expected raster of the label, not derived from the executable.
-            glyph = dict(N=0x11cd671, O=0x0e8c62e, R=0x1e8fa51, M=0x11dd631,
-                         A=0x0e8fe31, L=0x108421f, F=0x1f87a10, S=0x0f8383e,
-                         T=0x1f21084, W=0x118d771)
             def expect(label):
-                expected = tuple(glyph.get(char, 0) for char in label.ljust(6))
-                wait_for(lambda: (speed_pixels() == expected) or None, f"rendered {label} sensitivity")
+                expect_label(app, node, label, 658, 390, 6)
 
             pref = save.with_name("mouse-sensitivity")
-            app = fullscreen_app()
+            app, node = fullscreen_game()
             expect("NORMAL")
             if pref.exists():
                 raise RuntimeError("Opening a fresh profile unexpectedly wrote a preference")
@@ -490,7 +507,7 @@ def main(mode, game, socket, work):
                 if save.read_bytes() != original_world:
                     raise RuntimeError("Selecting sensitivity changed the world save")
             close_game(app)
-            app = fullscreen_app()
+            app, node = fullscreen_game()
             expect("FAST")
             if pref.read_bytes() != b"2" or save.read_bytes() != original_world:
                 raise RuntimeError("Reopening changed the preference or world bytes")
@@ -551,8 +568,14 @@ def main(mode, game, socket, work):
             save.write_bytes(aimed)
             backups = save.parent / "backups"
 
-            app, _ = open_game(env=game_env)
+            app, node = fullscreen_game()
+
+            def backup_label(text):
+                expect_label(app, node, text, 562, 412, 13)
+
+            backup_label("F7 BACKUP")
             send("rfe7")
+            backup_label("BACKUP SAVED")
             first, = wait_for(lambda: list(backups.glob("*.ocr")) or None, "first completed backup")
             edited = first.read_bytes()
             if len(edited) != len(aimed) or edited[:4] != b"OCR1":
@@ -565,11 +588,32 @@ def main(mode, game, socket, work):
                               else None, "second completed backup")
             if any(path.read_bytes() != edited for path in copies) or save.read_bytes() != aimed:
                 raise RuntimeError("Repeated export lost edits or touched the autosave")
+            archived = backups.with_name("successful-backups")
+            backups.rename(archived)
+            backups.write_bytes(b"blocked destination")
+            send("7")
+            backup_label("BACKUP FAILED")
+            if backups.read_bytes() != b"blocked destination" or save.read_bytes() != aimed:
+                raise RuntimeError("Failed export touched the blocked destination or autosave")
+            if any((archived / path.name).read_bytes() != edited for path in copies):
+                raise RuntimeError("Failed export changed the successful copies")
+            send("re")
+            backup_label("F7 BACKUP")
             close_game(app)
             if save.read_bytes() != edited:
                 raise RuntimeError("Backup differs from the exact island saved at normal close")
+            app, node = fullscreen_game("--preview-backup", str(archived / first.name))
+            expect_label(app, node, "NORMAL", 658, 390, 6)
+            absent = {label_mask(label, 13) for label in ("F7 BACKUP", "BACKUP SAVED", "BACKUP FAILED")}
+            if read_label(app, node, 562, 412, 13) in absent:
+                raise RuntimeError("Read-only preview rendered a backup action")
+            send("7")
+            close_game(app)
+            if backups.read_bytes() != b"blocked destination" or save.read_bytes() != edited:
+                raise RuntimeError("Read-only preview touched the normal save or backup destination")
             finish_keyboard()
-            print("Desktop live backup: two distinct files match the exact unsaved block edit; autosave unchanged until close.")
+            print("Desktop live backup: ready, saved, and failed labels rendered; preview has no backup action.")
+            print("Two backup files matched the unsaved edit; autosave was unchanged until normal close.")
             return
 
         if mode == "save-lifecycle":
