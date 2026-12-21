@@ -14,6 +14,24 @@ The browser uses Astro as a build dependency, then serves static files and a sma
 
 Core tests include replay/save round trips, movement/collision/edits, invalid saves, and mesh determinism. The core can be tested independently; no driver exclusions are applied to it. The initial automated line floor applies to the core only. Platform glue is checked by a browser smoke test and cross-platform native builds; the browser smoke samples actual rendered terrain and verifies a saved block edit, and opt-in visual, native interaction, mutation and adapter coverage reports document their own scope. These reports do not expand the required coverage gate.
 
+### Shared engine coverage snapshot
+
+On Dec 21, 2026, at main `2e97020`, Omarchy ARM64 hit all **217/217**
+instrumented production lines in `crates/core/src/lib.rs` with
+`cargo test --locked -p island-core --lib` and Rust 1.100.1 coverage
+instrumentation. The whole-file total was **514/515**: the only uncovered
+line was a panic used to diagnose an unexpected rejection in a seeded
+replay test. That line is part of the test, not the game engine.
+
+A separate run on `nightly-2026-12-18` with
+`RUSTFLAGS="-C instrument-coverage -Zcoverage-options=branch"` and matching
+LLVM tools hit **94/94** reported production branch outcomes (**116/116**
+including tests). Counts come from LLVM's LCOV records before the inline
+test module. These numbers describe the instrumented source outcomes,
+not every possible path or input. The nightly run is report-only and
+does not change the existing stable CI line coverage gate.
+
+
 An opt-in file-level report on Omarchy ARM64 used Rust nightly
 2026-12-18 and its matching LLVM tools, building the `island-core --lib`
 tests with `-C instrument-coverage -Z coverage-options=branch`. It measured
