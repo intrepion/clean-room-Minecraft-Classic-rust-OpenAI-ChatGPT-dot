@@ -812,12 +812,26 @@ def main(mode, game, socket, work):
         send("f")
         broken = keyboard_snapshot("after F break")
         index = removed_voxel(aimed[28:], broken[28:])
-        send("4g")
-        placed = keyboard_snapshot("after G place")
-        expected = bytearray(broken[28:])
-        expected[index] = 4  # Timber, selected using the actual 4 key.
-        if placed[28:] != expected:
-            raise RuntimeError("G did not fill the removed voxel with the selected material")
+        empty = broken[28:]
+        # Start away from the default and end with a persistent change from
+        # the original block, even if the aim landed on an adjacent material.
+        materials = [("2", 2, "Clay"), ("3", 3, "Chalk"), ("1", 1, "Ochre"),
+                     ("4", 4, "Timber"), ("5", 5, "Teal")]
+        if aimed[28 + index] == 5:
+            materials[-2], materials[-1] = materials[-1], materials[-2]
+        last_key = materials[-1][0]
+        for key, material, name in materials:
+            send(key + "g")
+            placed = keyboard_snapshot(f"after placing {name}")
+            expected = bytearray(empty)
+            expected[index] = material
+            if placed[28:] != expected:
+                raise RuntimeError(f"Key {key} and G did not place only {name} in voxel {index}")
+            if key != last_key:
+                send("f")
+                cleared = keyboard_snapshot(f"after breaking {name}")
+                if cleared[28:] != empty:
+                    raise RuntimeError(f"F did not clear only the placed {name} from voxel {index}")
         if check_hud:
             send("i")
             time.sleep(1.6)
@@ -826,9 +840,19 @@ def main(mode, game, socket, work):
             if struct.unpack_from("<i", sky, 24)[0] < 350 or ring_visible():
                 raise RuntimeError("Verified sky aim did not clear the ring")
             print("desktop target HUD: bright ring on breakable block, absent on pause and sky, exact edit passed")
+        send("e")
+        final = keyboard_snapshot("after pausing with the final material")
+        if final[28:] != placed[28:]:
+            raise RuntimeError("Pausing changed the final placed material")
+        close_game(app)
+        if save.read_bytes() != final:
+            raise RuntimeError("Normal close changed the paused edited save")
+        app, _ = open_game(env={**game_env, "XDG_DATA_HOME": str(keyboard_data)})
+        if keyboard_snapshot("after reopening the final palette edit") != final:
+            raise RuntimeError("Reopening did not preserve the exact edited save")
         close_game(app)
         finish_keyboard()
-        print("desktop keyboard building: aimed, stopped on release, and broke and placed the same voxel without pointer input")
+        print("desktop keyboard building: all five keys placed their exact material; the final edit survived reopening")
     finally:
         for proc in reversed(processes):
             if proc.poll() is None:
