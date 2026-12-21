@@ -117,6 +117,31 @@ Record the source revision and Mesa/Sway versions alongside comparisons.
 This is a software startup baseline, not cold boot, an interactive frame-time
 benchmark, or a measure of GPU usage.
 
+### Desktop save-recovery comparison (2026-12-21)
+
+Compared `29cc526` (before failed-close recovery) with `a3d52c2`
+(merged [PR #262](https://github.com/intrepion/clean-room-Minecraft-Classic-rust-OpenAI-ChatGPT-dot/pull/262)).
+Both default Linux ARM64 release binaries were built uninstrumented with
+Rust 1.100.1. Ran the same software GL launch report on Omarchy
+(Sway 1.12, Mesa Aurora 26.3.0 development build `2ca4e495d9e`).
+Used ABBA then BAAB order, 20 measured fresh processes and one warm-up per
+batch, with a separate private compositor and temporary cache per batch.
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Batch median launch, present, exit | 48.74–49.77 ms | 49.62–50.39 ms |
+| Batch p95 launch, present, exit | 50.80–51.25 ms | 50.81–76.48 ms |
+| Largest measured game-process RSS | 125,472 KiB | 125,216 KiB |
+| Executable bytes | 8,396,672 | 8,462,208 |
+| Gzip bytes (`gzip -nc`) | 3,419,435 | 3,420,935 |
+
+The timings and peak memory were close in this workload. One after batch
+had a 76.48 ms p95; the other three were 50.81–51.80 ms, so this does not
+establish a repeatable tail regression or prove there is none. Executable
+file size stepped up by 64 KiB at an ELF segment alignment boundary; gzip
+grew by 1,500 bytes. No dependency changes. This is not a cold-boot,
+hardware GPU, or save-failure-path benchmark.
+
 ### Linux hardware GL launch report
 
 On a quiet Linux machine with hardware GLES support already installed,
