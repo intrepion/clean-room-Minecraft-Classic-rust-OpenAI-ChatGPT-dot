@@ -15,7 +15,13 @@ cargo build --locked --release -p ochre-mobile --target "$rust_target"
 lib="${CARGO_TARGET_DIR:-target}/$rust_target/release/libochre_mobile.a"
 mkdir -- "$app"
 cp clients/ios/App/Info.plist clients/ios/App/Island.metal "$app/"
-xcrun --sdk iphonesimulator swiftc -swift-version 6 -O -target "$swift_target" -sdk "$sdk" \
+# Pass a single explicit define; Bash 3.2 under nounset cannot expand an empty array.
+probe_define=OCHRE_IOS_STANDARD
+if [[ ${OCHRE_IOS_RESTORE_PROBE:-0} == 1 ]]; then
+  probe_define=OCHRE_IOS_RESTORE_PROBE
+  /usr/libexec/PlistBuddy -c 'Add :OchreRestoreProbe bool true' "$app/Info.plist"
+fi
+xcrun --sdk iphonesimulator swiftc -D "$probe_define" -swift-version 6 -O -target "$swift_target" -sdk "$sdk" \
   -I crates/mobile/include clients/ios/App/OchreReach.swift clients/ios/Sources/*.swift \
   "$lib" -framework SwiftUI -framework MetalKit -framework UIKit -o "$app/OchreReach"
 codesign --force --sign - "$app"
