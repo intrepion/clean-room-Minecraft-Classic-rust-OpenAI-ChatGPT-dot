@@ -1,6 +1,7 @@
 package com.intrepion.ochrereach
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
@@ -20,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import java.io.IOException
+import java.lang.ref.WeakReference
 
 class MainActivity : Activity() {
     private lateinit var surface: GLSurfaceView
@@ -33,6 +35,10 @@ class MainActivity : Activity() {
     private var dirty = false
     private var showSaveFailure = false
     private var pendingBackup: ByteArray? = null
+    private var restoring = false
+    private var readyRestoreBytes: ByteArray? = null
+    private var restoreCandidate: IslandSession? = null
+    private var restoreDialog: AlertDialog? = null
     private val shownCamera = FloatArray(6)
     private val nextCamera = FloatArray(6)
     private val input = TouchNavigation()
@@ -57,7 +63,7 @@ class MainActivity : Activity() {
             renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
             contentDescription = getString(R.string.island_view)
             setOnTouchListener { view, event ->
-                if (active && hasWindowFocus()) {
+                if (active && !restoring && hasWindowFocus()) {
                     navigate(event, view.width / (2f * resources.displayMetrics.density))
                 }
                 true
@@ -99,7 +105,7 @@ class MainActivity : Activity() {
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun button(label: Int, action: (Button) -> Unit): Button = Button(this).apply {
             setText(label)
-            setOnClickListener { if (active && hasWindowFocus()) action(this) }
+            setOnClickListener { if (active && !restoring && hasWindowFocus()) action(this) }
         }
         fun addAction(label: Int, action: () -> Unit): Button =
             button(label) { action() }.also { actions.addView(it, LinearLayout.LayoutParams(wrap, wrap)) }
@@ -115,10 +121,14 @@ class MainActivity : Activity() {
         showMaterial(materialButton)
         tray.addView(materialButton, LinearLayout.LayoutParams(wrap, wrap))
         tray.addView(actions, LinearLayout.LayoutParams(wrap, wrap))
-        val backupButton = button(R.string.backup) { startBackup() }.apply {
-            minimumHeight = (48 * resources.displayMetrics.density + 0.5f).toInt()
+        val files = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val backupButton = button(R.string.backup) { startBackup() }
+        val restoreButton = button(R.string.restore_backup) { startRestore() }
+        for (fileButton in listOf(backupButton, restoreButton)) {
+            fileButton.minimumHeight = (48 * resources.displayMetrics.density + 0.5f).toInt()
+            files.addView(fileButton, LinearLayout.LayoutParams(wrap, wrap))
         }
-        tray.addView(backupButton, LinearLayout.LayoutParams(wrap, wrap))
+        tray.addView(files, LinearLayout.LayoutParams(wrap, wrap))
         val margin = (12 * resources.displayMetrics.density).toInt()
         val trayLayout = FrameLayout.LayoutParams(wrap, wrap, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         trayLayout.bottomMargin = margin
@@ -166,6 +176,10 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == OPEN_BACKUP) {
+            receiveRestore(resultCode, data)
+            return
+        }
         if (requestCode != CREATE_BACKUP) return
         val snapshot = pendingBackup
         pendingBackup = null
@@ -192,6 +206,138 @@ class MainActivity : Activity() {
                 Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             }
         }, "ochre-backup").start()
+    }
+
+    @Suppress("DEPRECATION") // Platform Activity result API, without AndroidX.
+    private fun startRestore() {
+        if (pendingBackup != null || restoring) return
+        if (!storage.canSave) {
+            showNotice(R.string.restore_save_protected)
+            return
+        }
+        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            // Providers differ on the MIME type for .ocr and .save. Verify bytes instead.
+            type = "*/*"
+        }
+        restoring = true
+        stopNavigation()
+        try {
+            startActivityForResult(picker, OPEN_BACKUP)
+        } catch (_: ActivityNotFoundException) {
+            finishRestore()
+            showNotice(R.string.backup_picker_missing)
+        } catch (_: SecurityException) {
+            finishRestore()
+            showNotice(R.string.backup_picker_missing)
+        }
+    }
+
+    private fun receiveRestore(resultCode: Int, data: Intent?) {
+        if (resultCode != RESULT_OK) {
+            finishRestore()
+            return
+        }
+        val source = data?.data
+        if (source?.scheme != "content") {
+            finishRestore()
+            showNotice(R.string.restore_invalid)
+            return
+        }
+        // Android can recreate the Activity before delivering a picker result.
+        // Once reading starts, never transfer the result to a different Activity.
+        restoring = true
+        stopNavigation()
+        val activity = WeakReference(this)
+        val resolver = applicationContext.contentResolver
+        Thread({
+            val bytes = try {
+                readIslandBackup { resolver.openInputStream(source) }
+            } catch (_: IOException) {
+                null
+            } catch (_: SecurityException) {
+                null
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+            Handler(Looper.getMainLooper()).post { activity.get()?.receiveRestoreBytes(bytes) }
+        }, "ochre-restore").start()
+    }
+
+    private fun receiveRestoreBytes(bytes: ByteArray?) {
+        if (!restoring || isFinishing || isDestroyed) return
+        if (bytes == null) {
+            finishRestore()
+            showNotice(R.string.restore_invalid)
+            return
+        }
+        readyRestoreBytes = bytes
+        showRestoreConfirmation()
+    }
+
+    private fun showRestoreConfirmation() {
+        if (!active || isFinishing || isDestroyed) return
+        val bytes = readyRestoreBytes ?: return
+        readyRestoreBytes = null
+        // All native game handles, including the candidate, live on the UI thread.
+        val candidate = try {
+            IslandSession.restore(bytes)
+        } catch (_: IllegalArgumentException) {
+            finishRestore()
+            showNotice(R.string.restore_invalid)
+            return
+        }
+        restoreCandidate = candidate
+        restoreDialog = AlertDialog.Builder(this)
+            .setTitle(R.string.restore_confirm_title)
+            .setMessage(R.string.restore_confirm_message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.restore_replace) { _, _ -> installRestore(candidate) }
+            .setOnDismissListener { finishRestore() }
+            .show()
+    }
+
+    private fun installRestore(candidate: IslandSession) {
+        if (!active || candidate !== restoreCandidate || isFinishing || isDestroyed) return
+        val vertices = candidate.terrainVertices()
+        val camera = FloatArray(6).also(candidate::camera)
+        val replacement = try {
+            storage.restoreConfirmed(candidate)
+        } catch (_: IOException) {
+            showNotice(R.string.restore_failed)
+            return
+        } catch (_: SecurityException) {
+            showNotice(R.string.restore_failed)
+            return
+        }
+        if (replacement == null) {
+            showNotice(R.string.restore_save_protected)
+            return
+        }
+        val previous = storage
+        storage = replacement
+        restoreCandidate = null // The new storage now owns this session.
+        previous.close()
+        dirty = false
+        showSaveFailure = false
+        camera.copyInto(shownCamera)
+        renderer.updateWorld(vertices, camera)
+        refreshTarget()
+        surface.requestRender()
+        showNotice(R.string.restore_done)
+    }
+
+    private fun finishRestore() {
+        restoreCandidate?.close()
+        restoreCandidate = null
+        readyRestoreBytes = null
+        restoreDialog = null
+        restoring = false
+        if (hasWindowFocus()) scheduleFrame()
+    }
+
+    private fun showNotice(message: Int) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
     private fun showMaterial(button: Button) {
@@ -255,7 +401,7 @@ class MainActivity : Activity() {
     }
 
     private fun scheduleFrame() {
-        if (!pending && active) {
+        if (!pending && active && !restoring) {
             pending = true
             Choreographer.getInstance().postFrameCallback(frame)
         }
@@ -263,7 +409,7 @@ class MainActivity : Activity() {
 
     private fun tick(nanos: Long) {
         pending = false
-        if (!active || !hasWindowFocus()) return
+        if (!active || restoring || !hasWindowFocus()) return
         val steps = clock.ticks(nanos)
         repeat(steps) { input.tick(island) }
         // Keep ticking if the player is falling after the thumb is released.
@@ -315,18 +461,22 @@ class MainActivity : Activity() {
             Toast.makeText(this, R.string.save_failed, Toast.LENGTH_LONG).show()
             showSaveFailure = false
         }
+        showRestoreConfirmation()
         if (hasWindowFocus()) scheduleFrame()
     }
 
     override fun onDestroy() {
         active = false
         stopNavigation()
+        restoreDialog?.dismiss()
+        finishRestore()
         storage.close()
         super.onDestroy()
     }
 
     private companion object {
         const val CREATE_BACKUP = 1
+        const val OPEN_BACKUP = 2
         const val BACKUP_BYTES = "pending-island-backup"
     }
 }

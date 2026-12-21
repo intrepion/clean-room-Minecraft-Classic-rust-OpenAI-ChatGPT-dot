@@ -24,7 +24,7 @@ internal class TerrainRenderer(
     private var inverseAspect = -1
     private var scale = 1f
     private var drawable = false
-    @Volatile private var latestVertices = initialVertices
+    private var latestVertices = initialVertices
     private var uploadedVertices: FloatBuffer? = null
     private val latestCamera = initialCamera.copyOf()
     private val drawCamera = FloatArray(6)
@@ -34,7 +34,15 @@ internal class TerrainRenderer(
     }
 
     fun updateTerrain(vertices: FloatBuffer) {
-        latestVertices = vertices
+        synchronized(latestCamera) { latestVertices = vertices }
+    }
+
+    /** A restored world must present its new mesh and camera in the same frame. */
+    fun updateWorld(vertices: FloatBuffer, camera: FloatArray) {
+        synchronized(latestCamera) {
+            latestVertices = vertices
+            camera.copyInto(latestCamera)
+        }
     }
 
     override fun onSurfaceCreated(unused: GL10?, config: EGLConfig?) {
@@ -90,7 +98,10 @@ internal class TerrainRenderer(
         glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
         glUseProgram(program)
         glBindVertexArray(vao)
-        val mesh = latestVertices
+        val mesh = synchronized(latestCamera) {
+            latestCamera.copyInto(drawCamera)
+            latestVertices
+        }
         if (mesh !== uploadedVertices) {
             glBindBuffer(GL_ARRAY_BUFFER, vbo)
             vertexCount = mesh.remaining() / 6
@@ -98,7 +109,6 @@ internal class TerrainRenderer(
             check(glGetError() == GL_NO_ERROR) { "Could not upload the island terrain" }
             uploadedVertices = mesh
         }
-        synchronized(latestCamera) { latestCamera.copyInto(drawCamera) }
         glUniform3fv(eye, 1, drawCamera, 0)
         glUniform3fv(direction, 1, drawCamera, 3)
         glUniform1f(inverseAspect, scale)
