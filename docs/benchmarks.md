@@ -497,3 +497,36 @@ across the five per-process reports, not pooled percentiles:
 | --- | ---: | ---: |
 | Replace world (PUT) | 26.91–27.74 ms | 29.75–30.90 ms |
 | Read world (GET) | 0.137–0.144 ms | 0.181–0.378 ms |
+
+### Shared world snapshot encoding and validation (CPU only)
+
+```sh
+cargo build --locked --release -p island-core --example snapshot
+for run in {1..10}; do target/release/examples/snapshot; done
+cargo test --locked -p island-core --example snapshot
+```
+
+The benchmark uses one deterministic island with a removed block and the
+production `Game::save` and `Game::load` paths. It compares encoding, loading
+the valid snapshot, rejecting a one-byte truncation, and rejecting an invalid
+final voxel. Each fresh process warms three batches, then times 31 batches of
+1,024 operations per case in rotating order. A valid round trip must match
+every byte before timing, and every batch checks its result count or length.
+Results include allocation and destruction when the operation creates a
+snapshot or world, plus loop overhead.
+
+On Dec 20, ten fresh release runs on Omarchy Linux ARM64 (Apple M1 Pro,
+Rust 1.100.1, engine source `2a5ba7c`) gave these per-process ranges:
+
+| Case | Median batch mean | p95 batch mean |
+| --- | ---: | ---: |
+| Encode 55,324 bytes | 0.95–1.00 µs | 1.02–1.10 µs |
+| Validate and load | 18.89–18.96 µs | 18.99–19.18 µs |
+| Reject a truncated snapshot | 0.65 ns | 0.69–0.77 ns |
+| Reject an invalid final voxel | 17.85–17.93 µs | 17.94–18.06 µs |
+
+These are percentiles of **warm batch averages**, not individual requests.
+The sub-nanosecond truncation figure represents repeated short-circuit
+checks in a tight loop, not the latency of rejecting a file. The workloads
+do not include file I/O, OS pickers, browser or mobile bindings, terrain mesh
+rebuild, or rendering. No timing threshold is enforced.
