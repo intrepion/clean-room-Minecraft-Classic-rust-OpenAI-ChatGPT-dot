@@ -16,6 +16,17 @@ class DesktopCoverageChecks(unittest.TestCase):
             "additional_covered_lines": {"main.rs": 1, "gpu.rs": 1},
         })
 
+    def test_resize_adds_only_lines_missed_by_tests_and_first_frame(self):
+        unit = {"main.rs": {1: True, 2: False}}
+        frame = {"main.rs": {1: False, 2: True, 3: False}}
+        resize = {"main.rs": {2: True, 3: True, 4: False}, "gpu.rs": {9: True}}
+        first = HELPER["union_line_hits"](unit, frame)
+        self.assertEqual(first, {"main.rs": {1: True, 2: True, 3: False}})
+        self.assertEqual(HELPER["combine_desktop_lines"](first, resize), {
+            "lines": {"covered": 4, "count": 5},
+            "additional_covered_lines": {"gpu.rs": 1, "main.rs": 1},
+        })
+
     def test_filters_non_desktop_lines_and_accepts_duplicate_counters(self):
         root = HELPER["ROOT"]
         samples = (
