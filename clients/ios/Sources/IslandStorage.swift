@@ -56,6 +56,13 @@ struct IslandStorage {
         return true
     }
 
+    /// Commit only after the player confirms. The caller keeps the old live
+    /// session until the new save has been published successfully.
+    func restoreConfirmed(_ candidate: IslandSession) throws -> Self? {
+        let replacement = Self(session: candidate, canSave: canSave, destination: destination)
+        return try replacement.save() ? replacement : nil
+    }
+
     // The live world may have changes not yet autosaved. Export never writes the save slot.
     func stageBackup(in parent: URL) throws -> IslandBackup {
         try IslandBackup.stage(session.snapshot(), in: parent)

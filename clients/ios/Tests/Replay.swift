@@ -42,6 +42,7 @@ struct Replay {
         try testStorage()
         try testPortableBackup(fixture.broken)
         try testBackupValidation(saved: fixture.before, incoming: fixture.replaced)
+        try testConfirmedRestore(saved: fixture.before, incoming: fixture.replaced)
         FileHandle.standardOutput.write(bytes)
     }
 
@@ -269,6 +270,54 @@ struct Replay {
               try storage.session.snapshot() == live,
               try Data(contentsOf: save) == saved,
               try files.contentsOfDirectory(atPath: root.path) == ["island.save"] else {
+            throw CheckFailure.unexpectedResult
+        }
+    }
+
+    static func testConfirmedRestore(saved: Data, incoming: Data) throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(
+            "ochre-restore-test-\(UUID().uuidString)", isDirectory: true
+        )
+        try files.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: root) }
+        let save = root.appendingPathComponent("island.save")
+        let picked = root.appendingPathComponent("backup.ocr")
+        try saved.write(to: save)
+        try incoming.write(to: picked)
+        let current = try IslandStorage.open(at: save, seed: 0)
+        let candidate = try IslandStorage.readBackupCopy(at: picked)
+        guard let installed = try current.restoreConfirmed(candidate),
+              try installed.session.snapshot() == incoming,
+              try Data(contentsOf: save) == incoming,
+              try IslandStorage.open(at: save, seed: 0).session.snapshot() == incoming,
+              try current.session.snapshot() == saved,
+              try Data(contentsOf: picked) == incoming else {
+            throw CheckFailure.unexpectedResult
+        }
+
+        let corrupt = Data([1, 2, 3])
+        try corrupt.write(to: save)
+        let protected = try IslandStorage.open(at: save, seed: 87)
+        let fallback = try protected.session.snapshot()
+        guard try protected.restoreConfirmed(candidate) == nil,
+              try protected.session.snapshot() == fallback,
+              try Data(contentsOf: save) == corrupt else {
+            throw CheckFailure.unexpectedResult
+        }
+
+        let blocked = root.appendingPathComponent("blocked")
+        let unwritable = blocked.appendingPathComponent("island.save")
+        let fresh = try IslandStorage.open(at: unwritable, seed: 0)
+        try saved.write(to: blocked)
+        let stillLive = try fresh.session.snapshot()
+        do {
+            _ = try fresh.restoreConfirmed(candidate)
+            throw CheckFailure.unexpectedResult
+        } catch is CocoaError {}
+        guard try Data(contentsOf: blocked) == saved,
+              try fresh.session.snapshot() == stillLive,
+              try Data(contentsOf: picked) == incoming else {
             throw CheckFailure.unexpectedResult
         }
     }

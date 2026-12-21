@@ -1,6 +1,7 @@
 import SwiftUI
 import MetalKit
 import QuartzCore
+import UniformTypeIdentifiers
 
 @main
 struct OchreReachApp: App {
@@ -21,6 +22,8 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
     private var renderer: TerrainRenderer?
     private var storage: IslandStorage?
     private var backupExport: IslandBackup?
+    private weak var restorePicker: UIDocumentPickerViewController?
+    private var restoreInProgress = false
     private var storageNotice: UILabel?
     private var input = TouchNavigation()
     private var clock = IslandClock()
@@ -51,7 +54,7 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
     }
 
     @objc private func resumeNavigation() {
-        if viewIfLoaded?.window != nil, storage != nil, backupExport == nil,
+        if viewIfLoaded?.window != nil, storage != nil, backupExport == nil, !restoreInProgress,
            UIApplication.shared.applicationState == .active { startClock() }
     }
 
@@ -166,7 +169,8 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
     }
 
     @objc private func exportBackup() {
-        guard presentedViewController == nil, backupExport == nil, let storage else { return }
+        guard presentedViewController == nil, backupExport == nil,
+              !restoreInProgress, let storage else { return }
         do {
             let backup = try storage.stageBackup(in: FileManager.default.temporaryDirectory)
             let picker = UIDocumentPickerViewController(forExporting: [backup.url], asCopy: true)
@@ -180,12 +184,110 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
         }
     }
 
+    @objc private func chooseBackup() {
+        guard presentedViewController == nil, backupExport == nil,
+              !restoreInProgress, let storage else { return }
+        guard storage.canSave else {
+            showStorageNotice("Restore is unavailable while the existing save is unreadable.")
+            return
+        }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        picker.modalPresentationStyle = .fullScreen
+        restorePicker = picker
+        restoreInProgress = true
+        stopNavigation()
+        present(picker, animated: true)
+    }
+
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        finishBackupExport()
+        guard controller === restorePicker else {
+            finishBackupExport()
+            return
+        }
+        // Read only the picker-owned copy. Hold the validated session, not a URL,
+        // through confirmation so a changed provider file cannot switch the world.
+        let candidate = urls.count == 1 ? urls.first.flatMap {
+            try? IslandStorage.readBackupCopy(at: $0)
+        } : nil
+        restorePicker = nil
+        if controller.isBeingDismissed,
+           let transition = controller.transitionCoordinator,
+           transition.animate(alongsideTransition: nil, completion: { [weak self] _ in
+               self?.confirmBackup(candidate)
+           }) {
+            return
+        }
+        if controller.presentingViewController != nil {
+            controller.dismiss(animated: true) { [weak self] in
+                self?.confirmBackup(candidate)
+            }
+        } else {
+            confirmBackup(candidate)
+        }
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        finishBackupExport()
+        if controller === restorePicker {
+            restorePicker = nil
+            finishBackupRestore()
+        } else {
+            finishBackupExport()
+        }
+    }
+
+    private func confirmBackup(_ candidate: IslandSession?) {
+        guard let candidate else {
+            showStorageNotice("That file is not a valid Ochre Reach backup.")
+            finishBackupRestore()
+            return
+        }
+        guard viewIfLoaded?.window != nil, presentedViewController == nil else {
+            finishBackupRestore()
+            return
+        }
+        let alert = UIAlertController(
+            title: "Replace this island?",
+            message: "This replaces your current island, including unsaved edits. Cancel and tap Backup first if you want to keep it.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
+            self?.finishBackupRestore()
+        })
+        alert.addAction(UIAlertAction(title: "Replace island", style: .destructive) { [weak self] _ in
+            self?.replaceIsland(with: candidate)
+        })
+        present(alert, animated: true)
+    }
+
+    private func replaceIsland(with candidate: IslandSession) {
+        defer { finishBackupRestore() }
+        guard let current = storage, let surface = view as? MTKView, let device = surface.device else {
+            return
+        }
+        do {
+            // Prepare the new view first; neither renderer nor session changes
+            // until the normal save is replaced atomically.
+            let replacementRenderer = try TerrainRenderer(view: surface, device: device, world: candidate)
+            guard let replacement = try current.restoreConfirmed(candidate) else {
+                showStorageNotice("The existing save was preserved. Restore was not performed.")
+                return
+            }
+            storage = replacement
+            renderer = replacementRenderer
+            surface.delegate = replacementRenderer
+            updateAim(candidate)
+            surface.setNeedsDisplay()
+            showStorageNotice("Island restored.")
+        } catch {
+            showStorageNotice("Could not restore the backup. The current island was kept.")
+        }
+    }
+
+    private func finishBackupRestore() {
+        restoreInProgress = false
+        resumeNavigation()
     }
 
     private func finishBackupExport() {
@@ -234,14 +336,20 @@ private final class TerrainController: UIViewController, UIDocumentPickerDelegat
         materialButton.accessibilityLabel = "Building material"
         materialButton.accessibilityHint = "Cycles to the next block material"
         showMaterial(on: materialButton)
+        let files = UIStackView(arrangedSubviews: [
+            actionButton("Backup", "export-backup", #selector(exportBackup)),
+            actionButton("Restore", "restore-backup", #selector(chooseBackup)),
+        ])
+        files.spacing = 6
         let actions = UIStackView(arrangedSubviews: [
             actionButton("Jump", "jump", #selector(jump)),
             breakButton,
             actionButton("Place", "place-block", #selector(placeBlock)),
             materialButton,
-            actionButton("Backup", "export-backup", #selector(exportBackup)),
+            files,
         ])
         actions.axis = .vertical
+        actions.alignment = .trailing
         actions.spacing = 6
         actions.translatesAutoresizingMaskIntoConstraints = false
         surface.addSubview(actions)
