@@ -11,3 +11,7 @@ test = true
 [[example]]
 name = "aim_query"
 test = true
+
+[[example]]
+name = "snapshot"
+test = true
