@@ -22,4 +22,12 @@
     <string name="backup_saved">Island backup saved.</string>
     <string name="backup_failed">Backup did not finish. The selected file may be incomplete.</string>
     <string name="backup_picker_missing">Could not open the system file picker.</string>
+    <string name="restore_backup">Restore</string>
+    <string name="restore_save_protected">The existing save is unreadable and will not be replaced.</string>
+    <string name="restore_invalid">Could not read a valid Ochre Reach backup from that file.</string>
+    <string name="restore_confirm_title">Replace this island?</string>
+    <string name="restore_confirm_message">This replaces your current island, including unsaved edits. Cancel and tap Backup first if you want to keep it.</string>
+    <string name="restore_replace">Replace island</string>
+    <string name="restore_failed">Could not restore the backup. The current island was kept.</string>
+    <string name="restore_done">Island restored.</string>
 </resources>

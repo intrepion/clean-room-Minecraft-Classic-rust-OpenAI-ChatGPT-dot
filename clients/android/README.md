@@ -78,3 +78,17 @@ python3 -B scripts/android_runtime.py --serial emulator-5554 --disposable /tmp/O
 
 Use the exact serial shown by `adb devices`. An Android runtime result must
 come from the second command; parser tests and the host EGL check do not count.
+
+
+### Portable backups
+
+Tap **Backup** to export the current island, including unsaved edits, to a
+destination you choose. To import a backup, tap **Restore**, select an
+`.ocr` file in the system picker, then confirm **Replace island**. Back up
+the old world first if you want to keep it. Cancellation or a failed
+replacement leaves the current world in place. Picker activity can still
+trigger the normal background autosave. The picker uses a one-time read
+grant; the game does not retain access to the selected file.
+
+The host Kotlin/JNI test covers validation and replacement. It does not
+exercise the Android picker, confirmation dialog, or redraw on a device.
