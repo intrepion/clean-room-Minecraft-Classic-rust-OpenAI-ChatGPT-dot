@@ -21,6 +21,7 @@ permissions:
   contents: read
 jobs:
   ios-edit-lifecycle:
+    name: ${{ inputs.restore_confirmation && 'ios-restore-confirmation (optional)' || 'ios-edit-lifecycle' }}
     runs-on: macos-latest
     timeout-minutes: 16
     env:
