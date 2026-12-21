@@ -133,7 +133,39 @@ def focus_profiles(work, env, binary):
     return profiles
 
 
-def report(work, desktop_smoke=False, desktop_resize=False, desktop_input=False):
+def native_server_executable(artifacts):
+    executables = {
+        artifact["executable"] for artifact in artifacts
+        if artifact.get("executable")
+        and artifact.get("target", {}).get("name") == COMPONENTS["server"]
+        and artifact.get("target", {}).get("kind") == ["bin"]
+        and artifact.get("profile", {}).get("test") is False
+    }
+    if len(executables) != 1:
+        raise RuntimeError("Expected one instrumented server executable, not a test harness")
+    return executables.pop()
+
+
+def server_startup_coverage(work, profdata, cov, artifacts):
+    profiles = sorted(work.glob("startup-*.profraw"))
+    if len(profiles) != 7 or not all(profile.stat().st_size for profile in profiles):
+        raise RuntimeError("Expected one profile for each of seven rejected server startups")
+    binary = native_server_executable(artifacts)
+    summary = json.loads(export_coverage(work / "startup.profdata", profdata, cov, profiles,
+                                         [binary], ["-summary-only"]))
+    main = (ROOT / "crates" / "server" / "src" / "main.rs").resolve()
+    lines, = [entry["summary"]["lines"] for data in summary["data"] for entry in data["files"]
+              if (ROOT / entry["filename"]).resolve() == main]
+    if not lines["covered"]:
+        raise RuntimeError("No measured server executable startup lines")
+    return {
+        "scope": "Server main.rs only; seven naturally exiting startup errors, not the serving loop",
+        "processes": len(profiles),
+        "lines": {key: lines[key] for key in ("covered", "count")},
+    }
+
+
+def report(work, desktop_smoke=False, desktop_resize=False, desktop_input=False, server_startup=False):
     desktop_resize = desktop_resize or desktop_input
     if desktop_smoke or desktop_resize:
         required = ["sway", "swaymsg", "timeout"]
@@ -154,23 +186,25 @@ def report(work, desktop_smoke=False, desktop_resize=False, desktop_input=False)
 
     env = os.environ.copy()
     env.pop("CARGO_ENCODED_RUSTFLAGS", None)
+    env.pop("OCHRE_SERVER_STARTUP_PROFILE_DIR", None)
     env.update(RUSTFLAGS="-C instrument-coverage", CARGO_TARGET_DIR=str(work / "target"),
                CARGO_PROFILE_TEST_DEBUG="0", CARGO_INCREMENTAL="0",
                LLVM_PROFILE_FILE=str(work / "build-%m-%p.profraw"))
     cargo_args = [option for name in COMPONENTS.values() for option in ("-p", name)]
     jobs = checked(["cargo", "test", "--locked", "--no-run", "--message-format=json", *cargo_args],
                    env=env)
-    binaries = sorted({result["executable"] for line in jobs.splitlines() if line.startswith("{")
-                       for result in (json.loads(line),)
-                       if result.get("reason") == "compiler-artifact"
-                       and result.get("executable") and result.get("profile", {}).get("test")})
+    artifacts = [result for line in jobs.splitlines() if line.startswith("{")
+                 for result in (json.loads(line),) if result.get("reason") == "compiler-artifact"]
+    binaries = sorted({result["executable"] for result in artifacts
+                       if result.get("executable") and result.get("profile", {}).get("test")})
     if not binaries:
         raise RuntimeError("No native test binaries found")
     for i, binary in enumerate(binaries):
         env["LLVM_PROFILE_FILE"] = str(work / f"suite-{i}-%m-%p.profraw")
         # Run compiled tests, not production games. Save stdout for diagnostics only.
         try:
-            checked([binary], env=env)
+            suite_env = {**env, "OCHRE_SERVER_STARTUP_PROFILE_DIR": str(work)} if server_startup else env
+            checked([binary], env=suite_env)
         except subprocess.CalledProcessError as err:
             raise RuntimeError(f"Instrumented tests failed: {binary}\n{err.stdout}") from err
 
@@ -186,6 +220,8 @@ def report(work, desktop_smoke=False, desktop_resize=False, desktop_input=False)
         "lines": {part: owned_lines(files, ROOT / "crates" / part / "src")
                   for part in COMPONENTS},
     }
+    if server_startup:
+        results["server_startup_rejections"] = server_startup_coverage(work, profdata, cov, artifacts)
     if desktop_smoke or desktop_resize:
         unit = desktop_lcov(export_coverage(work / "tests.profdata", profdata, cov, raw,
                                             binaries, ["-format=lcov"]))
@@ -241,7 +277,10 @@ if __name__ == "__main__":
                         help="include the first-frame report plus a private two-size redraw run (requires jq)")
     parser.add_argument("--desktop-input", action="store_true",
                         help="include startup, resize, and a private focus/build/reopen run")
+    parser.add_argument("--server-startup", action="store_true",
+                        help="also measure the actual server executable under rejected startup cases")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="ochre-adapter-cov-") as folder:
         print(json.dumps(report(Path(folder), desktop_smoke=args.desktop_smoke,
-                                desktop_resize=args.desktop_resize, desktop_input=args.desktop_input), indent=2))
+                                desktop_resize=args.desktop_resize, desktop_input=args.desktop_input,
+                                server_startup=args.server_startup), indent=2))

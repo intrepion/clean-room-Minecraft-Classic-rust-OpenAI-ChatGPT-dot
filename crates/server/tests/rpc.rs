@@ -220,15 +220,19 @@ fn rejected_startup(args: &[&std::ffi::OsStr]) -> String {
     use std::process::{Command, Stdio};
     use std::time::Instant;
 
-    let mut server = SaveProcess(
-        Command::new(env!("CARGO_BIN_EXE_ochre-server"))
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ochre-server"));
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let profiles =
+        std::env::var_os("OCHRE_SERVER_STARTUP_PROFILE_DIR").map(std::path::PathBuf::from);
+    if let Some(directory) = &profiles {
+        command.env("LLVM_PROFILE_FILE", directory.join("startup-%p.profraw"));
+    }
+    let mut server = SaveProcess(command.spawn().unwrap());
+    let pid = server.0.id();
     let deadline = Instant::now() + Duration::from_secs(5);
     let status = loop {
         if let Some(status) = server.0.try_wait().unwrap() {
@@ -246,6 +250,13 @@ fn rejected_startup(args: &[&std::ffi::OsStr]) -> String {
         .unwrap()
         .read_to_string(&mut stderr)
         .unwrap();
+    if let Some(directory) = profiles {
+        assert!(
+            std::fs::metadata(directory.join(format!("startup-{pid}.profraw")))
+                .is_ok_and(|file| file.is_file() && file.len() > 0),
+            "no coverage profile from rejected startup process {pid}"
+        );
+    }
     assert!(!stderr.contains("save server listening"));
     stderr
 }

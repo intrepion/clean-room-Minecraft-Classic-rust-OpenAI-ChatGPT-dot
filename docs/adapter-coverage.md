@@ -137,3 +137,22 @@ previous valid save byte-for-byte, then retries successfully after the
 fixture removes the failure. The SQLite fixture uses only a disposable
 database; it does not simulate physical storage failure or measure
 server performance. Branches and CI thresholds are unchanged.
+
+## Optional save-server executable startup coverage
+
+```sh
+RUSTUP_TOOLCHAIN=1.100.1 python3 -B scripts/report-rust-adapter-coverage.py --server-startup
+```
+
+This adds a separate report for the actual server executable's `main.rs`.
+All seven rejected startup processes must exit normally with an error and
+produce their own coverage file. The report uses the binary's source map,
+not the unit-test executable's, and keeps those raw profiles out of the
+default adapter report.
+
+On Omarchy ARM64 (source `e10392c` plus the profile collection,
+Rust 1.100.1, Dec 20 PST), the seven rejected starts hit 15/21
+instrumented lines in `main.rs`. The ordinary server report stayed at
+135/168. Don't add these two counts together. Successful startup and
+serving are exercised by the separate restart integration test; its
+server processes are stopped externally and are not counted here.
