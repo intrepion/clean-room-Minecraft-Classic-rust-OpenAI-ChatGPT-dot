@@ -65,8 +65,13 @@ so it can publish the complete file without overwriting a save.
 
 ### Move a world between desktop and browser
 
-Press **F5** or quit normally to save your latest edits. Then export the
-last saved world as a portable backup:
+While playing on desktop, pause with **Esc** and press **F7** to export the
+current island, including unsaved edits. Look for **Backup saved** in the pause
+panel. The new `ochre-reach-*.ocr` file is in the `backups` folder next to
+`island.save`. This leaves the normal save alone. Read-only previews do not
+offer this shortcut.
+
+To export the last saved world instead, use:
 
 ```sh
 cargo run --locked --release -p ochre-desktop -- --export-backup "ochre-reach.ocr"

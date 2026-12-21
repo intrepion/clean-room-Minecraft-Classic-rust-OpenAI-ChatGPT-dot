@@ -31,6 +31,12 @@ elif [[ ${1:-} == --mouse-sensitivity ]]; then
   for tool in cc pkg-config python3 grim; do
     command -v "$tool" >/dev/null || { echo "Mouse sensitivity check requires $tool." >&2; exit 2; }
   done
+elif [[ ${1:-} == --live-backup ]]; then
+  pause_mode=live-backup
+  shift
+  for tool in cc pkg-config python3; do
+    command -v "$tool" >/dev/null || { echo "Live backup check requires $tool." >&2; exit 2; }
+  done
 elif [[ ${1:-} == --save-lifecycle ]]; then
   save_lifecycle=1
   shift
@@ -80,7 +86,7 @@ elif [[ ${1:-} == --report || ${1:-} == --hardware-gl-report ]]; then
   command -v python3 >/dev/null || { echo "Report mode requires Python 3" >&2; exit 2; }
 fi
 if [[ $# != 1 || ! -x $1 || -d $1 ]]; then
-  echo "Usage: $0 [--report launches | --hardware-gl-report NODE launches | --resize | --focus-input | --target-hud | --mouse-sensitivity | --save-lifecycle | --pause-report | --pause-buffers | --pause-gpu NODE | --hardware-gl-frame-pacing NODE | --hardware-gl-walk-report NODE | --hardware-gl-edit-report NODE | --input-timing | --hardware-gl-input-timing NODE | --preview-backup FILE] path/to/release/ochre-desktop" >&2
+  echo "Usage: $0 [--report launches | --hardware-gl-report NODE launches | --resize | --focus-input | --target-hud | --mouse-sensitivity | --live-backup | --save-lifecycle | --pause-report | --pause-buffers | --pause-gpu NODE | --hardware-gl-frame-pacing NODE | --hardware-gl-walk-report NODE | --hardware-gl-edit-report NODE | --input-timing | --hardware-gl-input-timing NODE | --preview-backup FILE] path/to/release/ochre-desktop" >&2
   exit 2
 fi
 game=$(realpath -- "$1")

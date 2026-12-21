@@ -299,6 +299,14 @@ impl MouseSpeed {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum BackupStatus {
+    #[default]
+    Ready = 1,
+    Saved = 2,
+    Failed = 3,
+}
+
 struct App {
     game: Game,
     window: Option<Arc<Window>>,
@@ -325,6 +333,7 @@ struct App {
     #[cfg(feature = "input-timing")]
     input_timing: Option<input_timing::Probe>,
     backup_preview: bool,
+    backup_status: BackupStatus,
     frames: u32,
     smoke_deadline: Instant,
     error: Option<String>,
@@ -365,6 +374,7 @@ impl App {
             return;
         }
         self.paused = false;
+        self.backup_status = BackupStatus::Ready;
         #[cfg(feature = "gamepad")]
         if let Some(controller) = &mut self.controller {
             controller.interrupt();
@@ -439,6 +449,7 @@ impl App {
                 | KeyCode::KeyF
                 | KeyCode::KeyG
                 | KeyCode::F6
+                | KeyCode::F7
         ) && (self.modifiers.control_key()
             || self.modifiers.alt_key()
             || self.modifiers.super_key())
@@ -459,6 +470,8 @@ impl App {
                 }
             }
             KeyCode::F6 => (),
+            KeyCode::F7 if self.paused && !self.modifiers.shift_key() => self.export_current(),
+            KeyCode::F7 => (),
             _ if self.paused => (),
             KeyCode::Space => self.jump = true,
             KeyCode::KeyF => self.dirty |= self.game.edit(Edit::Break),
@@ -516,6 +529,34 @@ impl App {
         if dx != 0 || dy != 0 {
             self.game.look(dx, dy);
         }
+    }
+
+    fn export_current(&mut self) {
+        let Some(parent) = self.path.as_deref().and_then(Path::parent) else {
+            return;
+        };
+        let result = (|| -> io::Result<PathBuf> {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(io::Error::other)?
+                .as_nanos();
+            let path = parent
+                .join("backups")
+                .join(format!("ochre-reach-{stamp}.ocr"));
+            write_save(&path, &self.game.save(), false)?;
+            Ok(path)
+        })();
+        self.backup_status = match result {
+            Ok(path) => {
+                println!("Exported desktop backup: {}", path.display());
+                BackupStatus::Saved
+            }
+            Err(error) => {
+                eprintln!("Could not export desktop backup: {error}");
+                BackupStatus::Failed
+            }
+        };
+        self.dirty = true;
     }
 
     fn persist(&self) {
@@ -629,6 +670,7 @@ impl ApplicationHandler for App {
                     let pause = self.paused.then_some(gpu::PauseHud {
                         controller_ready,
                         mouse_speed: self.mouse_speed as u8,
+                        backup_status: self.path.as_ref().map_or(0, |_| self.backup_status as u8),
                     });
                     match g.draw(&w, &self.game, self.selected, pause) {
                         Ok(Some(surface)) => {
@@ -861,6 +903,7 @@ fn new_app(game: Game, path: Option<PathBuf>, smoke: bool) -> App {
         #[cfg(feature = "input-timing")]
         input_timing: None,
         backup_preview: false,
+        backup_status: BackupStatus::Ready,
         frames: 0,
         smoke_deadline: now + Duration::from_secs(10),
         error: None,
@@ -1242,6 +1285,57 @@ mod tests {
         ] {
             assert!(Launch::parse(invalid.into_iter().map(OsString::from)).is_err());
         }
+    }
+
+    #[test]
+    fn f7_exports_unsaved_edits_only_from_the_focused_pause_panel() -> io::Result<()> {
+        let folder = TestFolder::new()?;
+        let save = folder.0.join("island.save");
+        let backups = folder.0.join("backups");
+        let mut game = Game::new(20261219);
+        game.look(0, 60);
+        let saved = game.save();
+        fs::write(&save, &saved)?;
+        assert!(game.edit(Edit::Break));
+        let edited = game.save();
+        let mut app = new_app(game, Some(save.clone()), true);
+        let press = ElementState::Pressed;
+
+        app.key(KeyCode::F7, press, false); // No focus.
+        app.focus(true);
+        app.key(KeyCode::F7, press, true); // Held key.
+        app.modifiers = ModifiersState::CONTROL;
+        app.key(KeyCode::F7, press, false);
+        app.modifiers = ModifiersState::empty();
+        app.resume();
+        app.key(KeyCode::F7, press, false);
+        assert!(!backups.exists());
+
+        app.pause();
+        app.key(KeyCode::F7, press, false);
+        assert_eq!(app.backup_status, BackupStatus::Saved);
+        let files = fs::read_dir(&backups)?.collect::<io::Result<Vec<_>>>()?;
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path().extension().unwrap(), "ocr");
+        assert_eq!(fs::read(files[0].path())?, edited);
+        assert_eq!(fs::read(&save)?, saved);
+        assert_eq!(app.game.save(), edited);
+
+        // An unavailable destination reports failure instead of touching the save.
+        app.path = Some(save.join("island.save"));
+        app.key(KeyCode::F7, press, false);
+        assert_eq!(app.backup_status, BackupStatus::Failed);
+        assert_eq!(fs::read(&save)?, saved);
+        app.resume();
+        assert_eq!(app.backup_status, BackupStatus::Ready);
+
+        // Read-only previews and smoke runs have no save path.
+        app.pause();
+        app.path = None;
+        app.key(KeyCode::F7, press, false);
+        assert_eq!(app.backup_status, BackupStatus::Ready);
+        assert_eq!(fs::read_dir(backups)?.count(), 1);
+        Ok(())
     }
 
     #[test]
