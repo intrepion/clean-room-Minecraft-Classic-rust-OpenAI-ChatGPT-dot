@@ -69,7 +69,10 @@ While playing on desktop, pause with **Esc** and press **F7** to export the
 current island, including unsaved edits. Look for **Backup saved** in the pause
 panel. The new `ochre-reach-*.ocr` file is in the `backups` folder next to
 `island.save`. This leaves the normal save alone. Read-only previews do not
-offer this shortcut.
+offer this shortcut. The optional Linux check
+`scripts/smoke-desktop-linux.sh --live-backup target/release/ochre-desktop`
+tests the rendered messages and exported bytes in a private Wayland session
+without saving screen images.
 
 To export the last saved world instead, use:
 
