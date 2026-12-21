@@ -59,3 +59,28 @@ run. The 280 extra lines were 223 in the renderer and 57 in desktop
 startup/event handling. The LCOV export and the summary table above use
 different LLVM line accounting, so compare these two LCOV values only
 with one another. Neither measurement sets a threshold.
+
+## Omarchy ARM64 refresh (Dec 20, 2026 PST)
+
+Source `53cb310`, Rust 1.100.1, seven native test executables. Run the same
+`--desktop-smoke` command above to collect both reports.
+
+| Rust component | Lines hit / instrumented | Line coverage |
+| --- | ---: | ---: |
+| Browser WASM bridge (host tests) | 146 / 152 | 96.05% |
+| Desktop adapter | 918 / 1,408 | 65.20% |
+| Mobile C ABI | 162 / 167 | 97.01% |
+| Optional save server | 121 / 168 | 72.02% |
+
+In the separate desktop LCOV comparison, the native suites hit 910/1,386
+lines (65.66%). Adding the software-rendered first frame brought that to
+1,222/1,386 (88.17%). The launch added 312 lines: 230 in `gpu.rs` and 82
+in `main.rs`. These are instrumented Linux line counts, not branch
+coverage, hardware performance, or a measure of interactive event coverage.
+
+The desktop source and tests grew since the baseline, so compare the
+reported counts rather than attributing the percentage change to a
+single test. The 164 lines still unhit in the combined report include
+paths outside the one-frame workload. Exercise resize and redraw in the
+existing isolated desktop smoke before considering any desktop coverage
+threshold. No CI gates changed.
