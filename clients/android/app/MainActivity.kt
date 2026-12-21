@@ -1,10 +1,14 @@
 package com.intrepion.ochrereach
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.opengl.GLSurfaceView
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.MotionEvent
@@ -28,6 +32,7 @@ class MainActivity : Activity() {
     private val island get() = storage.island
     private var dirty = false
     private var showSaveFailure = false
+    private var pendingBackup: ByteArray? = null
     private val shownCamera = FloatArray(6)
     private val nextCamera = FloatArray(6)
     private val input = TouchNavigation()
@@ -39,6 +44,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         storage = IslandStorage.open(filesDir.toPath().resolve("island.save"), 20261219)
+        pendingBackup = savedInstanceState?.getByteArray(BACKUP_BYTES)
         island.camera(shownCamera)
         val vertex = resources.openRawResource(R.raw.terrain_vert).bufferedReader().use { it.readText() }
         val fragment = resources.openRawResource(R.raw.terrain_frag).bufferedReader().use { it.readText() }
@@ -109,6 +115,10 @@ class MainActivity : Activity() {
         showMaterial(materialButton)
         tray.addView(materialButton, LinearLayout.LayoutParams(wrap, wrap))
         tray.addView(actions, LinearLayout.LayoutParams(wrap, wrap))
+        val backupButton = button(R.string.backup) { startBackup() }.apply {
+            minimumHeight = (48 * resources.displayMetrics.density + 0.5f).toInt()
+        }
+        tray.addView(backupButton, LinearLayout.LayoutParams(wrap, wrap))
         val margin = (12 * resources.displayMetrics.density).toInt()
         val trayLayout = FrameLayout.LayoutParams(wrap, wrap, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         trayLayout.bottomMargin = margin
@@ -125,6 +135,63 @@ class MainActivity : Activity() {
         setContentView(root)
         root.requestApplyInsets()
         refreshTarget()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingBackup?.let { outState.putByteArray(BACKUP_BYTES, it) }
+    }
+
+    @Suppress("DEPRECATION") // Platform Activity result API, without AndroidX.
+    private fun startBackup() {
+        if (pendingBackup != null) return
+        val picker = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/octet-stream"
+            putExtra(Intent.EXTRA_TITLE, "ochre-reach.ocr")
+        }
+        pendingBackup = island.snapshot()
+        try {
+            startActivityForResult(picker, CREATE_BACKUP)
+        } catch (_: ActivityNotFoundException) {
+            pendingBackup = null
+            Toast.makeText(this, R.string.backup_picker_missing, Toast.LENGTH_LONG).show()
+        } catch (_: SecurityException) {
+            pendingBackup = null
+            Toast.makeText(this, R.string.backup_picker_missing, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Deprecated("Receives the result from the platform document picker.")
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != CREATE_BACKUP) return
+        val snapshot = pendingBackup
+        pendingBackup = null
+        if (resultCode != RESULT_OK) return
+        val destination = data?.data
+        if (snapshot == null || destination?.scheme != "content") {
+            Toast.makeText(this, R.string.backup_failed, Toast.LENGTH_LONG).show()
+            return
+        }
+        // A document provider may block. Never use the Rust session off its owning thread.
+        val context = applicationContext
+        Thread({
+            val message = try {
+                writeIslandBackup(snapshot) { context.contentResolver.openOutputStream(destination, "wt") }
+                R.string.backup_saved
+            } catch (_: IOException) {
+                R.string.backup_failed
+            } catch (_: SecurityException) {
+                R.string.backup_failed
+            } catch (_: IllegalArgumentException) {
+                R.string.backup_failed
+            }
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            }
+        }, "ochre-backup").start()
     }
 
     private fun showMaterial(button: Button) {
@@ -256,5 +323,10 @@ class MainActivity : Activity() {
         stopNavigation()
         storage.close()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val CREATE_BACKUP = 1
+        const val BACKUP_BYTES = "pending-island-backup"
     }
 }

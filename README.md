@@ -86,9 +86,11 @@ On the destination, choose **Restore backup** in the browser or use the
 any world you want to keep before replacing it. This is a manual copy,
 not sync; later edits stay on the device where you made them.
 
-On iOS, tap **Backup** and choose a destination in Files to export the
-current island to desktop or browser. iOS does not import backups yet, and
-Android does not import or export them yet.
+On iOS or Android, tap **Backup** and choose a destination in the system file
+picker to export the current island as an `.ocr` file for desktop or browser.
+On Android, the backup is the island as it was when you tapped **Backup**,
+including unsaved edits. The normal background autosave still runs when the
+picker opens. Neither mobile client imports backups yet.
 
 To exercise this transfer in Chromium, build the desktop binary and site,
 start the site preview on loopback, and use an isolated save directory

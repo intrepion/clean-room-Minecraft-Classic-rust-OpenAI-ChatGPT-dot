@@ -18,4 +18,8 @@
     <string name="material_teal">Teal</string>
     <string name="save_preserved">The existing island could not be read. Temporary play will not overwrite it.</string>
     <string name="save_failed">The island could not be saved. It will try again next time you leave.</string>
+    <string name="backup">Backup</string>
+    <string name="backup_saved">Island backup saved.</string>
+    <string name="backup_failed">Backup did not finish. The selected file may be incomplete.</string>
+    <string name="backup_picker_missing">Could not open the system file picker.</string>
 </resources>
