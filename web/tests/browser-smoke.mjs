@@ -751,13 +751,43 @@ try {
     await tap('[data-edit="0"]');
     await retry(async()=>await voxels()===afterEdit,'Muted edit did not update the world');
     assert.equal(await sounds(),1);
+    downloads=await mkdtemp(join(tmpdir(),'ochre-download-'));
+    await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
+    if(loopback){
+      const storedBeforeDenial=await savedWorld();
+      const backupPath=join(downloads,'ochre-reach.ocr');
+      await evaluate(`window.ochreNormalSaveWrite=Storage.prototype.setItem;
+        Storage.prototype.setItem=function(key,value){
+          if(key==='ochre-reach:world:v1')throw new DOMException('test quota','QuotaExceededError');
+          return window.ochreNormalSaveWrite.call(this,key,value);
+        }`);
+      try {
+        await tap('[data-edit="1"]');
+        await evaluate("document.querySelector('#save').click()");
+        assert.equal(await savedWorld(),storedBeforeDenial,'Failed browser save changed the stored bytes');
+        assert.match(await evaluate("document.querySelector('#status').textContent"),
+          /Use Backup to download your current island/, 'A failed save should point players to Backup');
+        await tap('#backup');
+        const unsaved=await retry(()=>readFile(backupPath),'Unsaved edit did not download');
+        assert.equal(unsaved.length,55324);
+        assert.equal(unsaved.toString('ascii',0,4),'OCR1');
+        assert.deepEqual(unsaved.subarray(28),Buffer.from(afterPlace,'latin1'),
+          'Backup did not include the new unsaved block');
+        assert.equal(await savedWorld(),storedBeforeDenial);
+        await rename(backupPath,join(downloads,'unsaved-after-quota.ocr'));
+      } finally {
+        await evaluate("Storage.prototype.setItem=window.ochreNormalSaveWrite");
+      }
+      await tap('[data-edit="0"]');
+      await evaluate("document.querySelector('#save').click()");
+      assert.equal(await voxels(),afterEdit,'World did not save again after storage was restored');
+      console.log('Browser save failure pointed to Backup, which downloaded the unsaved block offline.');
+    }
     // The download comes from the in-memory world, not local storage or the network.
     await evaluate("document.querySelector('#save').click()");
     const liveSave=await evaluate("localStorage.getItem('ochre-reach:world:v1')");
     assert.notEqual(liveSave,startingSave);
     await evaluate(`localStorage.setItem('ochre-reach:world:v1',${JSON.stringify(startingSave)})`);
-    downloads=await mkdtemp(join(tmpdir(),'ochre-download-'));
-    await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
     await tap('#backup');
     const backup=await retry(()=>readFile(join(downloads,'ochre-reach.ocr')),'Offline backup did not download');
     assert.equal(backup.length,55324);

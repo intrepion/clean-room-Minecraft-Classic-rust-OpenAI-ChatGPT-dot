@@ -105,7 +105,7 @@ export async function boot(root) {
       const blocked=writeWorld(worldBytes());
       if(blocked) { msg(blocked);return; }
       msg('World saved on this device.');
-    } catch { msg('Save unavailable. Your browser may have blocked local storage.'); }
+    } catch { msg('Could not save to this browser. Use Backup to download your current island.'); }
   }
   function backup(){
     let url;
