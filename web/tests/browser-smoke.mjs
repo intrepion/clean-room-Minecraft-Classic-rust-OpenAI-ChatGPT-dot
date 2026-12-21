@@ -235,6 +235,39 @@ try {
     await send('Emulation.setDeviceMetricsOverride',{width:740,height:390,deviceScaleFactor:1,mobile:true});
     await retry(()=>evaluate('innerWidth===740&&innerHeight===390'),'Larger landscape viewport did not resize');
     await assertFits('.touch button, .header-actions button, #palette button');
+    await tap('#touch-pause');
+    await retry(async()=>!(await playing()),'Could not pause before changing look sensitivity');
+    await send('Emulation.setDeviceMetricsOverride',{width:390,height:740,deviceScaleFactor:1,mobile:true});
+    await retry(()=>evaluate('innerWidth===390&&innerHeight===740'),'Portrait viewport did not resize');
+    await assertFits('#mouse-sensitivity');
+    for(const [setting,expected] of [['0.5',48],['1',96],['2',192]]){
+      await evaluate(`(() => {
+        const setting=document.querySelector('#mouse-sensitivity');
+        setting.value=${JSON.stringify(setting)};
+        setting.dispatchEvent(new Event('change',{bubbles:true}));
+      })()`);
+      await tap('#enter');
+      await retry(playing,'Touch play did not resume at the new sensitivity');
+      const [before]=await savedPose([20]);
+      const from={x:130,y:220,id:3}, to={...from,x:178};
+      assert.equal(await evaluate("document.elementFromPoint(130,220)===document.querySelector('canvas')"),true);
+      await touch('touchStart',[from]);
+      await touch('touchMove',[to]);
+      await touch('touchEnd');
+      const after=await retry(async()=>{
+        const [yaw]=await savedPose([20]);
+        return yaw!==before&&[yaw];
+      },'Touch drag did not turn the camera');
+      assert.equal((after[0]-before+4096)%4096,expected,'Wrong yaw for a 48-pixel touch drag');
+      await tap('#touch-pause');
+    }
+    assert.equal(await evaluate("localStorage.getItem('ochre-reach:mouse-sensitivity:v1')"),'2');
+    await evaluate('window.__ochreBeforeReload = true');
+    await send('Page.reload');
+    await retry(()=>evaluate("!window.__ochreBeforeReload && document.querySelector('#enter')?.disabled===false"),
+      'Game did not reopen with the touch preference');
+    assert.equal(await evaluate("document.querySelector('#mouse-sensitivity').value"),'2');
+    console.log('Browser touch sensitivity passed: matching drags turned half, normal and double speed, and Fast survived reload.');
     assert.deepEqual(failures,[]);
     console.log('Touch landscape check passed: Pause and resume worked, buttons fit, two fingers walked and turned together, releasing either left the other working, and input recovered after touch cancellation.');
   }else if(background){
