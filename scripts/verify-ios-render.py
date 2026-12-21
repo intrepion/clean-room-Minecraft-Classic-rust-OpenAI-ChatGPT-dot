@@ -1,12 +1,32 @@
 """Launch the exact bundle on a throwaway iPhone simulator and sample its frame."""
 import json
 import pathlib
+import subprocess
 import sys
 import tempfile
 import time
 
 
 from ios_simulator import pick_device, run, sim
+
+def verify_frame(phone, root, sampler):
+    captured = False
+    for attempt in range(1, 9):
+        time.sleep(2)
+        # Use a new path so a timed-out capture cannot supply stale pixels.
+        png = str(root / f"frame-{attempt}.png")
+        try:
+            sim("io", phone, "screenshot", png, timeout=12)
+        except subprocess.TimeoutExpired:
+            print(f"iOS screenshot attempt {attempt}/8 timed out", flush=True)
+            continue
+        captured = True
+        if run(sampler, png, check=False).returncode == 0:
+            return
+    if not captured:
+        raise RuntimeError("No iOS screenshot completed within the retry budget")
+    raise RuntimeError("iOS did not show the expected terrain and sky")
+
 
 def verify(app):
     catalog = json.loads(sim("list", "runtimes", "-j", capture=True).stdout)
@@ -28,13 +48,7 @@ def verify(app):
             sim("install", phone, str(app), timeout=105)
             print("Launching Ochre Reach", flush=True)
             sim("launch", phone, "com.intrepion.ochrereach", timeout=90)
-            png = str(root / "frame.png")
-            for _ in range(8):
-                time.sleep(2)
-                sim("io", phone, "screenshot", png, timeout=12)
-                if run(sampler, png, check=False).returncode == 0:
-                    return
-            raise RuntimeError("iOS did not show the expected terrain and sky")
+            verify_frame(phone, root, sampler)
         finally:
             sim("shutdown", phone, check=False)
             sim("delete", phone)
